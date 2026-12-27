@@ -13,7 +13,7 @@ const B = await import('../bench/bench.mjs');
 const { gate, verifyTolerance, compareResults, canaryBusy, parseOpts, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians, otherCpu, parsePs, isSteady, STEADY } = B;
 
 const MED = { tg256: 82, tg32k: 72, pp8k: 1320, pp32k: 1341, reuseMs: 450, par2: 108, rssMB: 50000 };
-const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
+const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, rssMB: MED.rssMB, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
 const withMed = (patch) => ({ ...MED, ...patch });
 
 test('verify: the baseline re-measured within tolerance is CONSISTENT; drift in either direction is DRIFT', () => {
@@ -28,7 +28,7 @@ test('verify: the baseline re-measured within tolerance is CONSISTENT; drift in 
 });
 
 test('compare: B vs A deltas with direction (lower is better for reuse/rss/load) and a 2% dead band', () => {
-  const rows = compareResults(res({ name: 'A' }), res({ name: 'B', modelAlias: 'glimmer-15-30b', medians: withMed({ tg256: 90, reuseMs: 500, rssMB: 40000 }), loadSec: 20 }));
+  const rows = compareResults(res({ name: 'A' }), res({ name: 'B', modelAlias: 'glimmer-15-30b', medians: withMed({ tg256: 90, reuseMs: 500 }), rssMB: 40000, loadSec: 20 }));
   const r = Object.fromEntries(rows.map((x) => [x.label, x]));
   assert.equal(r.model.a, 'qwen4-gguf@brew'); assert.equal(r.model.b, 'glimmer-15-30b@brew');
   assert.equal(r.tg256.verdict, 'B+'); assert.equal(r.tg256.delta.toFixed(3), '0.098');
