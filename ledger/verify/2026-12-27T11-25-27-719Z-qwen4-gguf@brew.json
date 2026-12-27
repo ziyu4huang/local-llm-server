@@ -1,0 +1,399 @@
+{
+  "name": "verify-qwen4-gguf",
+  "ts": "2026-12-27T11:25:27.719Z",
+  "goal": null,
+  "modelAlias": "qwen4-gguf",
+  "runtime": "brew",
+  "signature": "--jinja -fa on --mmproj /Users/huangziyu/Models/local-llm-server/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on",
+  "extra": "",
+  "draft": null,
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": null,
+  "steady": {
+    "reached": true,
+    "sec": 155,
+    "firstTg": 85.61514860881661,
+    "lastTg": 82.48688192490678,
+    "curve": [
+      {
+        "t": 12103,
+        "tg": 85.61514860881661
+      },
+      {
+        "t": 24240,
+        "tg": 84.52611832268452
+      },
+      {
+        "t": 36008,
+        "tg": 87.14530879680356
+      },
+      {
+        "t": 47728,
+        "tg": 87.48847277368135
+      },
+      {
+        "t": 59409,
+        "tg": 87.79042066629411
+      },
+      {
+        "t": 71124,
+        "tg": 87.52084501846407
+      },
+      {
+        "t": 82944,
+        "tg": 86.74455813568562
+      },
+      {
+        "t": 94782,
+        "tg": 86.62210130315034
+      },
+      {
+        "t": 106698,
+        "tg": 86.06166187677015
+      },
+      {
+        "t": 118678,
+        "tg": 85.58265263891977
+      },
+      {
+        "t": 130698,
+        "tg": 85.31652556080604
+      },
+      {
+        "t": 142820,
+        "tg": 84.59014750520669
+      },
+      {
+        "t": 155253,
+        "tg": 82.48688192490678
+      }
+    ]
+  },
+  "loadSec": 3.1,
+  "rssMB": 34603,
+  "rssAfterMB": 50696,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      85.0528177998537,
+      82.51399097523448,
+      81.84771702644355,
+      77.37981624872968,
+      80.0436693148042
+    ],
+    "tg32k": [
+      75.31855317489854,
+      76.65491191148192,
+      76.5728973983232,
+      73.84529844360173,
+      71.88278201588638
+    ],
+    "pp8k": [
+      1299.0772631801747,
+      1255.6485305999606,
+      1251.0944390052061,
+      1182.140306305387,
+      1202.2949674012661
+    ],
+    "pp32k": [
+      1300.2544577525787,
+      1271.1789012825475,
+      1250.5696601719656,
+      1249.988686119882,
+      1241.6055854134102
+    ],
+    "reuseMs": [
+      461.299,
+      462.16,
+      468.302,
+      478.921,
+      514.023
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      112.1256372210886,
+      110.69882336772488,
+      109.3252030985465,
+      100.37120989500723,
+      100.02096896307836
+    ],
+    "load": [
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 7.32,
+        "maxOther": 445,
+        "maxWin": 74,
+        "reasons": [
+          "other cpu 415%",
+          "gui (WindowServer 74%)",
+          "gui (WindowServer 59%)",
+          "gui (WindowServer 61%)",
+          "gui (WindowServer 63%)",
+          "gui (WindowServer 54%)",
+          "gui (WindowServer 50%)",
+          "gui (WindowServer 53%)",
+          "gui (WindowServer 60%)",
+          "other cpu 445%"
+        ]
+      },
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 7.13,
+        "maxOther": 419,
+        "maxWin": 59,
+        "reasons": [
+          "gui (WindowServer 59%)",
+          "other cpu 419%"
+        ]
+      },
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 7.51,
+        "maxOther": 610,
+        "maxWin": 80,
+        "reasons": [
+          "gui (WindowServer 51%)",
+          "other cpu 451%",
+          "gui (WindowServer 80%)",
+          "gui (WindowServer 76%)",
+          "other cpu 610%",
+          "gui (WindowServer 77%)"
+        ]
+      },
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 8.33,
+        "maxOther": 530,
+        "maxWin": 70,
+        "reasons": [
+          "other cpu 500%",
+          "other cpu 530%",
+          "gui (WindowServer 57%)",
+          "other cpu 495%",
+          "gui (WindowServer 54%)",
+          "gui (WindowServer 70%)",
+          "gui (WindowServer 68%)",
+          "gui (WindowServer 65%)",
+          "gui (WindowServer 67%)",
+          "gui (WindowServer 69%)",
+          "other cpu 515%",
+          "gui (WindowServer 55%)",
+          "gui (WindowServer 52%)"
+        ]
+      },
+      {
+        "samples": 19,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 10,
+        "maxOther": 536,
+        "maxWin": 80,
+        "reasons": [
+          "other cpu 447%",
+          "gui (WindowServer 55%)",
+          "gui (WindowServer 51%)",
+          "gui (WindowServer 52%)",
+          "other cpu 536%",
+          "gui (WindowServer 53%)",
+          "gui (WindowServer 54%)",
+          "gui (WindowServer 69%)",
+          "gui (WindowServer 72%)",
+          "gui (WindowServer 68%)",
+          "other cpu 510%",
+          "gui (WindowServer 71%)",
+          "other cpu 456%",
+          "gui (WindowServer 73%)",
+          "gui (WindowServer 80%)",
+          "other cpu 532%",
+          "other cpu 446%",
+          "other cpu 514%"
+        ]
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 81.84771702644355,
+    "tg32k": 75.31855317489854,
+    "pp8k": 1251.0944390052061,
+    "pp32k": 1250.5696601719656,
+    "reuseMs": 468.302,
+    "reuseEvalN": 525,
+    "par2": 109.3252030985465
+  },
+  "cleanReps": [],
+  "load": {
+    "perRep": [
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 7.32,
+        "maxOther": 445,
+        "maxWin": 74,
+        "reasons": [
+          "other cpu 415%",
+          "gui (WindowServer 74%)",
+          "gui (WindowServer 59%)",
+          "gui (WindowServer 61%)",
+          "gui (WindowServer 63%)",
+          "gui (WindowServer 54%)",
+          "gui (WindowServer 50%)",
+          "gui (WindowServer 53%)",
+          "gui (WindowServer 60%)",
+          "other cpu 445%"
+        ]
+      },
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 7.13,
+        "maxOther": 419,
+        "maxWin": 59,
+        "reasons": [
+          "gui (WindowServer 59%)",
+          "other cpu 419%"
+        ]
+      },
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 7.51,
+        "maxOther": 610,
+        "maxWin": 80,
+        "reasons": [
+          "gui (WindowServer 51%)",
+          "other cpu 451%",
+          "gui (WindowServer 80%)",
+          "gui (WindowServer 76%)",
+          "other cpu 610%",
+          "gui (WindowServer 77%)"
+        ]
+      },
+      {
+        "samples": 18,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 8.33,
+        "maxOther": 530,
+        "maxWin": 70,
+        "reasons": [
+          "other cpu 500%",
+          "other cpu 530%",
+          "gui (WindowServer 57%)",
+          "other cpu 495%",
+          "gui (WindowServer 54%)",
+          "gui (WindowServer 70%)",
+          "gui (WindowServer 68%)",
+          "gui (WindowServer 65%)",
+          "gui (WindowServer 67%)",
+          "gui (WindowServer 69%)",
+          "other cpu 515%",
+          "gui (WindowServer 55%)",
+          "gui (WindowServer 52%)"
+        ]
+      },
+      {
+        "samples": 19,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 10,
+        "maxOther": 536,
+        "maxWin": 80,
+        "reasons": [
+          "other cpu 447%",
+          "gui (WindowServer 55%)",
+          "gui (WindowServer 51%)",
+          "gui (WindowServer 52%)",
+          "other cpu 536%",
+          "gui (WindowServer 53%)",
+          "gui (WindowServer 54%)",
+          "gui (WindowServer 69%)",
+          "gui (WindowServer 72%)",
+          "gui (WindowServer 68%)",
+          "other cpu 510%",
+          "gui (WindowServer 71%)",
+          "other cpu 456%",
+          "gui (WindowServer 73%)",
+          "gui (WindowServer 80%)",
+          "other cpu 532%",
+          "other cpu 446%",
+          "other cpu 514%"
+        ]
+      }
+    ],
+    "busyReps": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cleanReps": [],
+    "contaminated": true
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null,
+  "verify": {
+    "verdict": "INVALID",
+    "tol": {
+      "speed": 0.08,
+      "reuse": 0.15,
+      "rss": 0.05,
+      "qualityTasks": 1
+    },
+    "rows": [],
+    "reps": {
+      "base": 5,
+      "run": 5,
+      "ok": true
+    },
+    "reason": "the re-measurement measured under load (reps 1, 2, 3, 4, 5: other cpu 415%+gui (WindowServer 74%)+gui (WindowServer 59%)+gui (WindowServer 61%)+gui (WindowServer 63%)+gui (WindowServer 54%)+gui (WindowServer 50%)+gui (WindowServer 53%)+gui (WindowServer 60%)+other cpu 445%; gui (WindowServer 59%)+other cpu 419%; gui (WindowServer 51%)+other cpu 451%+gui (WindowServer 80%)+gui (WindowServer 76%)+other cpu 610%+gui (WindowServer 77%); other cpu 500%+other cpu 530%+gui (WindowServer 57%)+other cpu 495%+gui (WindowServer 54%)+gui (WindowServer 70%)+gui (WindowServer 68%)+gui (WindowServer 65%)+gui (WindowServer 67%)+gui (WindowServer 69%)+other cpu 515%+gui (WindowServer 55%)+gui (WindowServer 52%); other cpu 447%+gui (WindowServer 55%)+gui (WindowServer 51%)+gui (WindowServer 52%)+other cpu 536%+gui (WindowServer 53%)+gui (WindowServer 54%)+gui (WindowServer 69%)+gui (WindowServer 72%)+gui (WindowServer 68%)+other cpu 510%+gui (WindowServer 71%)+other cpu 456%+gui (WindowServer 73%)+gui (WindowServer 80%)+other cpu 532%+other cpu 446%+other cpu 514%)"
+  },
+  "baseline": "/Users/huangziyu/proj/local-llm-server/ledger/baseline/qwen4-gguf@brew.json"
+}

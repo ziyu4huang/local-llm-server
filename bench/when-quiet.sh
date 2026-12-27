@@ -4,8 +4,10 @@
 #
 #   bench/when-quiet.sh [--streak 3] [--every 60] [--max-wait 28800] <command...>
 #
-# "Quiet" = no `docker run`, no `hf download`, OrbStack Helper below 60 % CPU and 1-min load < 4,
-# for `--streak` consecutive checks `--every` seconds apart. Exit 3 when it never gets quiet.
+# "Quiet" = no `docker run`, no `hf download`, OrbStack Helper below 60 % CPU, CPU of all other processes
+# below 300 % (the bench server is excluded), WindowServer below 40 % (someone is using the GUI = GPU
+# contention), for `--streak` consecutive checks `--every` seconds apart. Exit 3 when it never gets quiet.
+# Mirrors bench.mjs's load sampler (BUSY), slightly stricter because a run lasts minutes.
 set -uo pipefail
 streak_needed=3; every=60; max_wait=28800
 while [ $# -gt 0 ]; do
@@ -23,13 +25,18 @@ done
 quiet() {
   pgrep -f "docker run" >/dev/null 2>&1 && return 1
   pgrep -f "hf download" >/dev/null 2>&1 && return 1
-  local cpu; cpu=$(ps -Ao pcpu,comm | awk '/OrbStack Helper/ {s+=$1} END {print s+0}')
-  [ "${cpu%.*}" -ge 60 ] && return 1
-  local l1; l1=$(sysctl -n vm.loadavg | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/) {print $i; exit}}')   # "{ 2.87 3.10 3.20 }" -> first number
-  awk -v l="$l1" 'BEGIN {exit !(l < 4)}'
+  # one ps pass: OrbStack Helper / WindowServer / everything else (llama-server excluded) in % CPU
+  ps -Ao pcpu,comm | awk '
+    /llama-server/ { next }
+    { cpu = $1; $1 = ""; n = split($0, parts, "/"); comm = parts[n] }
+    comm == "OrbStack Helper" { orb += cpu; next }
+    comm == "WindowServer"    { win += cpu; next }
+    { other += cpu }
+    END { exit !(orb < 60 && win < 40 && other < 300) }' || return 1
+  return 0
 }
 state() {
-  echo "orbstack $(ps -Ao pcpu,comm | awk '/OrbStack Helper/ {s+=$1} END {printf "%.0f", s}')% load $(sysctl -n vm.loadavg | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/) {print $i; exit}}') docker $(pgrep -f 'docker run' >/dev/null && echo run || echo -) dl $(pgrep -f 'hf download' >/dev/null && echo run || echo -)"
+  echo "$(ps -Ao pcpu,comm | awk '/llama-server/ { next } { cpu = $1; $1 = ""; n = split($0, parts, "/"); comm = parts[n] } comm == "OrbStack Helper" { orb += cpu; next } comm == "WindowServer" { win += cpu; next } { other += cpu } END { printf "orbstack %.0f%% windowserver %.0f%% other %.0f%%", orb, win, other }') load $(sysctl -n vm.loadavg | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/) {print $i; exit}}') docker $(pgrep -f 'docker run' >/dev/null && echo run || echo -) dl $(pgrep -f 'hf download' >/dev/null && echo run || echo -)"
 }
 
 t0=$(date +%s); streak=0
