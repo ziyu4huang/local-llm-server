@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { loadConf, confPath } from '../srvd/conf.mjs';
 import { loadRegistry, registryPath, serverArgsFor, resolveRuntime, flagSignature as _flagSignature } from '../srvd/registry.mjs';
 export const flagSignature = _flagSignature;
@@ -167,7 +167,7 @@ export const median = (a) => { const s = [...a].filter((x) => typeof x === 'numb
 // ---------- candidate resolution (registry + overrides) ----------
 function parseOpts(args, defaults) {
   const opt = { ...defaults }; const pos = [];
-  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md', 'json', 'schedule', 'unschedule', 'force', 'update']);
+  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md', 'json', 'schedule', 'unschedule', 'force', 'update', 'allow-busy']);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
@@ -198,7 +198,42 @@ function candidateArgs(c, port) {
   return [...base, ...c.extra];
 }
 
-// ---------- bench server lifecycle ----------
+// ---------- load guard (K0087): a run is only a measurement if nothing else was loading the machine ----------
+// The quiet gate (when-quiet.sh) only sees the start; the other session's docker phases came up mid-run
+// (tg256 95.9 -> 68.9 over five reps), so the run itself samples the load and marks busy reps.
+export const BUSY = { orbstackCpu: 60, load1: 4 };
+/** One cheap snapshot (~40 ms) of what moves tok/s on this desktop: a docker run, a model download, OrbStack CPU, 1-min load. */
+export function loadSnapshot() {
+  const sh = (cmd, args) => { try { return spawnSync(cmd, args, { encoding: 'utf8', timeout: 2000 }).stdout || ''; } catch { return ''; } };
+  const docker = sh('pgrep', ['-f', 'docker run']).trim() !== '';
+  const download = sh('pgrep', ['-f', 'hf download|huggingface-cli download']).trim() !== '';
+  const orb = Math.round(sh('ps', ['-Ao', 'pcpu,comm']).split('\n').filter((l) => /OrbStack Helper/.test(l)).reduce((s, l) => s + Number(l.trim().split(/\s+/)[0] || 0), 0));
+  const load1 = os.loadavg()[0];
+  return { ts: Date.now(), docker, download, orb, load1: +load1.toFixed(2), busy: docker || download || orb >= BUSY.orbstackCpu || load1 >= BUSY.load1 };
+}
+export const isBusy = (s) => !!(s && (s.busy || s.docker || s.download || (s.orb ?? 0) >= BUSY.orbstackCpu || (s.load1 ?? 0) >= BUSY.load1));
+/** Fold a window of snapshots into one line: busy if any sample was busy, with the maxima and the reasons. */
+export function aggregateLoad(samples) {
+ const ss = samples.filter(Boolean);
+ const reasons = new Set(); for (const s of ss.filter(isBusy)) { if (s.docker) reasons.add('docker run'); if (s.download) reasons.add('download'); if ((s.orb ?? 0) >= BUSY.orbstackCpu) reasons.add(`orbstack ${s.orb}%`); if ((s.load1 ?? 0) >= BUSY.load1) reasons.add(`load ${s.load1}`); }
+ return { samples: ss.length, busy: ss.some(isBusy), maxOrb: Math.max(0, ...ss.map((s) => s.orb ?? 0)), maxLoad1: Math.max(0, ...ss.map((s) => s.load1 ?? 0)), reasons: [...reasons] };
+}
+export const fmtLoad = (a) => !a?.samples ? 'no samples' : a.busy ? `BUSY (${a.reasons.join(', ')})` : `clean (orb <=${a.maxOrb}%, load <=${a.maxLoad1})`;
+/** Sample the load every 2 s while a measurement runs; `since(mark)` folds the samples after `mark`. */
+function startLoadSampler() {
+ const samples = []; let stop = false;
+ const tick = () => { if (stop) return; samples.push(loadSnapshot()); setTimeout(tick, 2000); };
+ tick();
+ return { mark: () => samples.length, since: (m) => aggregateLoad(samples.slice(m)), stop: () => { stop = true; return samples; } };
+}
+/** Medians over the reps measured under load only; `all` when every rep was busy (the caller refuses the run). */
+export function cleanMedians(m, keys) {
+ const clean = m.load.map((l, i) => (l && !isBusy(l) ? i : -1)).filter((i) => i >= 0);
+ const pick = (arr) => (clean.length ? clean.map((i) => arr[i]) : arr);
+ const out = {}; for (const k of keys) out[k] = median(pick(m[k]));
+ out.cleanReps = clean;
+ return out;
+}
 async function holdProduction(conf) {
   const ctl = Number(conf.CONTROL_PORT);
   const before = JSON.parse((await control(ctl, 'GET', '/status'))?.body || '{}');
@@ -236,9 +271,10 @@ async function warmUp(port, name) {
   await tg(port, 'Warm up: describe a sunrise in two sentences.', 128, true); // shader compile + graph alloc + GPU ramp (first rep after load is otherwise ~25% slow)
   await pp(port, corpus(hash(`${name}:warm`), 2000) + '\n\nReply OK.');
 }
-async function measureFull(port, name, reps) {
-  const m = { tg256: [], tg32k: [], pp8k: [], pp32k: [], reuseMs: [], reuseEvalN: [], par2: [] };
+async function measureFull(port, name, reps, sampler = null) {
+  const m = { tg256: [], tg32k: [], pp8k: [], pp32k: [], reuseMs: [], reuseEvalN: [], par2: [], load: [] };
   for (let rep = 0; rep < reps; rep++) {
+    const mark = sampler?.mark() ?? 0;
     m.tg256.push((await tg(port, TG_PROMPTS[rep % 2], 256)).tps);
     const p8 = corpus(hash(`${name}:pp8k:${rep}`), 6200);   // ~8K tokens
     const p32 = corpus(hash(`${name}:pp32k:${rep}`), 25000); // ~32K tokens
@@ -248,21 +284,26 @@ async function measureFull(port, name, reps) {
     m.reuseMs.push(ru.promptMs ?? ru.wallMs); m.reuseEvalN.push(ru.n);
     m.tg32k.push((await tg(port, p32 + '\n\nNow write a 250-word summary of the text above.', 256)).tps); // decode AT agent-like depth (llama-bench: tg falls 77 -> 50 t/s from depth 0 -> 262K)
     const p2 = await par2(port, rep); m.par2.push(p2.agg);
-    console.log(`rep ${rep + 1}/${reps}: tg256 ${m.tg256.at(-1)?.toFixed(1)} tg32k ${m.tg32k.at(-1)?.toFixed(1)} pp8k ${m.pp8k.at(-1)?.toFixed(0)} pp32k ${m.pp32k.at(-1)?.toFixed(0)} reuse ${Math.round(m.reuseMs.at(-1))}ms (eval ${ru.n}) par2 ${p2.agg.toFixed(1)} tok/s`);
+    const load = sampler ? sampler.since(mark) : null; m.load.push(load);
+    console.log(`rep ${rep + 1}/${reps}: tg256 ${m.tg256.at(-1)?.toFixed(1)} tg32k ${m.tg32k.at(-1)?.toFixed(1)} pp8k ${m.pp8k.at(-1)?.toFixed(0)} pp32k ${m.pp32k.at(-1)?.toFixed(0)} reuse ${Math.round(m.reuseMs.at(-1))}ms (eval ${ru.n}) par2 ${p2.agg.toFixed(1)} tok/s${load ? `  ${load.busy ? `⚠ ${fmtLoad(load)}` : ''}` : ''}`);
   }
-  return { raw: m, medians: { tg256: median(m.tg256), tg32k: median(m.tg32k), pp8k: median(m.pp8k), pp32k: median(m.pp32k), reuseMs: median(m.reuseMs), reuseEvalN: median(m.reuseEvalN), par2: median(m.par2) } };
+  const { cleanReps, ...medians } = cleanMedians(m, ['tg256', 'tg32k', 'pp8k', 'pp32k', 'reuseMs', 'reuseEvalN', 'par2']);
+  return { raw: m, medians, cleanReps };
 }
-async function measureCanary(port, name) {
+async function measureCanary(port, name, sampler = null) {
   await warmUp(port, name);
-  const m = { tg256: [], reuseMs: [] };
+  const m = { tg256: [], reuseMs: [], load: [] };
   for (let rep = 0; rep < 3; rep++) {
+    const mark = sampler?.mark() ?? 0;
     m.tg256.push((await tg(port, TG_PROMPTS[rep % 2], 256)).tps);
     const p32 = corpus(hash(`${name}:pp32k:${rep}`), 25000);
     await pp(port, p32 + '\n\nReply with the single word OK.');
     const ru = await pp(port, p32 + '\n\nSecond question: what is 7+5? Reply with the number only.');
     m.reuseMs.push(ru.promptMs ?? ru.wallMs);
+    m.load.push(sampler ? sampler.since(mark) : null);
   }
-  return { tg256: median(m.tg256), reuseMs: median(m.reuseMs), raw: m };
+  const { cleanReps, ...medians } = cleanMedians(m, ['tg256', 'reuseMs']);
+  return { ...medians, raw: m, load: m.load, cleanReps };
 }
 
 // ---------- run / baseline ----------
@@ -271,20 +312,24 @@ async function measureCanary(port, name) {
 async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepProd = false }) {
   fs.mkdirSync(RUNS, { recursive: true }); fs.mkdirSync(BASELINE_DIR, { recursive: true }); fs.mkdirSync(VERIFY_DIR, { recursive: true });
   const prod = keepProd ? { ctl: Number(c.conf.CONTROL_PORT), held: false } : await holdProduction(c.conf);
+ const sampler = startLoadSampler();
   let srv;
   try {
     srv = await startBenchServer(c, port);
     await warmUp(port, name);
-    const { raw, medians } = await measureFull(port, name, reps);
+    const { raw, medians, cleanReps } = await measureFull(port, name, reps, sampler);
     const q = await quality(port); console.log(`quality ${q.score * q.n}/${q.n}`);
     const rep = await repetition(port); console.log(`repetition: ${rep.lines} lines, ${rep.dup} duplicates, max run ${rep.maxRun}`);
     const rssAfter = rssMB(srv.child.pid);
     const draftLine = srv.out().split('\n').findLast?.((l) => /draft acceptance|n_draft|acceptance/i.test(l)) ?? null;
+    const perRep = raw.load ?? []; const busyReps = perRep.map((l, i) => (isBusy(l) ? i + 1 : 0)).filter(Boolean);
+    const load = { perRep, busyReps, contaminated: busyReps.length > 0, cleanReps: cleanReps ?? [] };
+    console.log(`load during run: ${busyReps.length ? `CONTAMINATED — rep ${busyReps.join(', ')} measured under load (${perRep.filter((l) => l?.busy).map(fmtLoad).join('; ')}); medians use the ${cleanReps.length} clean rep(s)` : 'clean'} (medians need >= ${MIN_REPS} clean reps for a verdict)`);
     const result = {
       name, ts: new Date().toISOString(), goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
       signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
       model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin,
-      loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(reps), raw, medians, quality: q, repetition: rep, draftLine,
+      loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(reps), raw, medians, cleanReps: cleanReps ?? [], load, quality: q, repetition: rep, draftLine,
     };
     const file = path.join(RUNS, `${result.ts.replace(/[:.]/g, '-')}-${name}.json`);
     fs.writeFileSync(file, JSON.stringify(result, null, 2));
@@ -292,19 +337,24 @@ async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepP
     console.log(JSON.stringify(result.medians));
     return { file, result };
   } finally {
-    await srv?.stop();
-    if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false }); // back to auto-wake (unloaded until a request arrives)
-  }
+  sampler.stop();
+  await srv?.stop();
+  if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false }); // back to auto-wake (unloaded until a request arrives)
+}
+}
+function contaminatedReason(side, res) {
+return res?.load?.contaminated ? `${side} measured under load (reps ${res.load.busyReps.join(', ')}: ${res.load.perRep.filter((l) => l?.busy).map((l) => l.reasons.join('+')).join('; ')})` : null;
 }
 async function cmdRun(args, { asBaseline = false } = {}) {
   const { opt, pos } = parseOpts(args, { reps: MIN_REPS, port: 2246, goal: null });
   const name = pos[0]; if (!name) throw new Error(`${asBaseline ? 'baseline' : 'run'} <name> required`);
   const c = resolveCandidate(opt);
   const { file, result } = await measureCandidate(c, { name, reps: opt.reps, goal: opt.goal, port: Number(opt.port), keepProd: opt.keepProd });
-  if (asBaseline) recordBaseline(result, file);
+  if (asBaseline) recordBaseline(result, file, { allowBusy: opt.allowBusy });
   return file;
 }
-function recordBaseline(res, file) {
+function recordBaseline(res, file, { allowBusy = false } = {}) {
+  if (res.load?.contaminated && !allowBusy) throw new Error(`refusing to record a contaminated run as the baseline (reps ${res.load.busyReps.join(', ')} measured under load) — rerun on a quiet machine, or pass --allow-busy to override knowingly`);
   const b = baselineFile(res.modelAlias, res.runtime);
   fs.copyFileSync(file, b);
   console.log(`baseline for ${res.modelAlias}@${res.runtime} is now this run: ${b}`);
@@ -318,6 +368,10 @@ export function gate(res, base, o = {}) {
   // Fewer than MIN_REPS reps on either side is not a verdict (medians of 2 numbers are noise): INVALID, never ledgered.
   const reps = { base: base.reps ?? null, cand: res.reps ?? null, ok: (res.reps ?? 0) >= MIN_REPS && (base.reps ?? 0) >= MIN_REPS };
   if (!reps.ok) return { verdict: 'INVALID', goal, rows: [], reps, reason: `reps < ${MIN_REPS} (candidate ${res.reps ?? '?'}, baseline ${base.reps ?? '?'}): rerun with --reps ${MIN_REPS} or more` };
+  // A run measured under load (reps flagged by the load sampler) is not a measurement either — neither side may be one.
+  const dirty = contaminatedReason('candidate', res) ?? contaminatedReason('the baseline', base);
+  if (dirty) return { verdict: 'INVALID', goal, rows: [], reps, reason: `${dirty} — rerun on a quiet machine (bench/when-quiet.sh); the medians of a contaminated run are not a verdict` };
+  const clean = { base: base.cleanReps?.length ?? null, cand: res.cleanReps?.length ?? null };
   // pass = no guard violated (the goal row is informational: a missed gain is NEUTRAL, not FAIL)
   const rows = []; let pass = true;
   for (const k of SPEED) {
@@ -335,7 +389,7 @@ export function gate(res, base, o = {}) {
   ms.ok = goal === 'rss' ? ms.delta <= -Math.min(minGain, 0.03) : true;   // memory is a goal or neutral, never a guard
   const gained = rows.find((r) => r.role === 'goal')?.delta >= minGain || (goal === 'reuse' && ru.delta <= -minGain) || (goal === 'rss' && ms.delta <= -0.03);
   const verdict = !pass ? 'FAIL' : gained ? 'PASS' : 'NEUTRAL';
-  return { verdict, goal, rows, reuse: ru, quality: qr, repetition: rr, memory: ms, reps };
+  return { verdict, goal, rows, reuse: ru, quality: qr, repetition: rr, memory: ms, reps, clean };
 }
 /** Two independent runs must both pass (noise control); returns the combined verdict + both gate results. */
 export function confirmGate(g1, g2) {
@@ -352,7 +406,7 @@ function printGate(res, base, g, cg) {
   console.log(`  ${g.quality.ok ? 'ok ' : 'BAD'} quality ${(g.quality.base * base.quality.n).toFixed(0)}/${base.quality.n} -> ${(g.quality.cand * res.quality.n).toFixed(0)}/${res.quality.n}`);
   console.log(`  ${g.repetition.ok ? 'ok ' : 'BAD'} repetition dup ${g.repetition.base} -> ${g.repetition.cand}`);
   console.log(`  ${g.memory.ok ? 'ok ' : '   '} rss ${g.memory.base} -> ${g.memory.cand} MB (${(g.memory.delta * 100).toFixed(1)}%)`);
-  console.log(`  reps ${g.reps?.cand ?? '?'} vs baseline ${g.reps?.base ?? '?'}`);
+  console.log(`  reps ${g.reps?.cand ?? '?'} vs baseline ${g.reps?.base ?? '?'}  (clean reps ${g.clean?.cand ?? '?'} / ${g.clean?.base ?? '?'})`);
   if (cg.confirmed) console.log(`  confirmation run: ${cg.confirmed.verdict}`);
   console.log(`VERDICT: ${cg.verdict}`);
 }
@@ -424,6 +478,12 @@ export function canaryVerdict(base, m) {
   const dRe = base.medians.reuseMs ? (m.reuseMs - base.medians.reuseMs) / base.medians.reuseMs : 0;
   return { dTg, dRe, verdict: dTg < -0.05 || dRe > 0.5 ? 'REGRESSION' : 'ok' };
 }
+/** Canary decision from (clean-rep) medians: no clean rep at all is `busy` — inconclusive, neither ok nor an alarm. */
+export function canaryDecision(base, m) {
+  const busyReps = (m.load ?? []).map((l, i) => (isBusy(l) ? i + 1 : 0)).filter(Boolean);
+  const { dTg, dRe, verdict: measured } = canaryVerdict(base, m);
+  return { dTg, dRe, busyReps, verdict: m.cleanReps && m.cleanReps.length === 0 ? 'busy' : measured };
+}
 async function cmdCanary(args) {
   const { opt } = parseOpts(args, {});
   if (opt.schedule || opt.unschedule) return scheduleCanary(opt);
@@ -440,20 +500,23 @@ async function cmdCanary(args) {
   const port = 2246;
   const prod = await holdProduction(c.conf);
   let srv; let m; let rss; let build;
+  const sampler = startLoadSampler();
   try {
     srv = await startBenchServer(c, port);
-    m = await measureCanary(port, `canary-${c.mm.alias}`);
+    m = await measureCanary(port, `canary-${c.mm.alias}`, sampler);
     rss = rssMB(srv.child.pid); build = srv.info.build;
   } finally {
+    sampler.stop();
     await srv?.stop();
     if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false });
   }
-  const { dTg, dRe, verdict } = canaryVerdict(b, m);
+  const { dTg, dRe, busyReps, verdict } = canaryDecision(b, m);
   console.log(`canary ${c.mm.alias}@${c.runtimeName}: tg256 ${b.medians.tg256?.toFixed(1)} -> ${m.tg256?.toFixed(1)} (${(dTg * 100).toFixed(1)}%)  reuse ${b.medians.reuseMs?.toFixed(0)} -> ${m.reuseMs?.toFixed(0)} ms (${(dRe * 100).toFixed(1)}%)  rss ${b.medians.rssMB} -> ${rss} MB  flags "${c.flags.join(' ')}"  build ${build}`);
+  if (busyReps.length) console.log(`  load: rep ${busyReps.join(', ')} under load (${m.load.filter((l) => l?.busy).map(fmtLoad).join('; ')}); medians use ${m.cleanReps.length} clean rep(s)`);
   console.log(`CANARY: ${verdict}`);
   const ts = new Date().toISOString();
-  if (!fs.existsSync(CANARY)) fs.writeFileSync(CANARY, 'ts\tmodel\truntime\ttg256\ttg256_base\treuse_ms\treuse_ms_base\trss_mb\tbuild\tflags\tverdict\n');
-  fs.appendFileSync(CANARY, [ts, c.mm.alias, c.runtimeName, m.tg256?.toFixed(1), b.medians.tg256?.toFixed(1), m.reuseMs?.toFixed(0), b.medians.reuseMs?.toFixed(0), rss, build, c.flags.join(' '), verdict].join('\t') + '\n');
+  if (!fs.existsSync(CANARY)) fs.writeFileSync(CANARY, 'ts\tmodel\truntime\ttg256\ttg256_base\treuse_ms\treuse_ms_base\trss_mb\tbuild\tflags\tverdict\tnote\n');
+  fs.appendFileSync(CANARY, [ts, c.mm.alias, c.runtimeName, m.tg256?.toFixed(1), b.medians.tg256?.toFixed(1), m.reuseMs?.toFixed(0), b.medians.reuseMs?.toFixed(0), rss, build, c.flags.join(' '), verdict].join('\t') + (busyReps.length ? `\tbusy reps ${busyReps.join(',')}` : '') + '\n');
   if (verdict === 'REGRESSION') {
     ledgerRow({ ts, name: `canary-${c.mm.alias}`, modelAlias: c.mm.alias, runtime: c.runtimeName, medians: { tg256: m.tg256, reuseMs: m.reuseMs, rssMB: rss }, loadSec: null, np: c.mm.parallel, mmproj: !!c.mm.mmproj, flags: c.flags.join(' ') },
       { goal: 'canary', verdict: 'REGRESSION' }, false, `tg256 ${(dTg * 100).toFixed(1)}% / reuse ${(dRe * 100).toFixed(1)}% vs ${path.basename(base)} (build ${build})`);
@@ -481,7 +544,7 @@ function scheduleCanary(opt) {
   const agents = path.join(os.homedir(), 'Library', 'LaunchAgents');
   const plist = path.join(agents, `${CANARY_LABEL}.plist`);
   const target = `gui/${uid}/${CANARY_LABEL}`;
-  execFileSync('launchctl', ['bootout', target], { stdio: 'ignore' });   // no-op when not loaded
+  spawnSync('launchctl', ['bootout', target], { stdio: 'ignore' });   // exit 3 when not loaded: that is the no-op we want
   if (opt.unschedule) { fs.rmSync(plist, { force: true }); console.log(`canary schedule removed (${target})`); return; }
   const hour = Number(opt.hour ?? 4), minute = Number(opt.minute ?? 30);
   if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) throw new Error('--hour 0..23 --minute 0..59');
@@ -497,6 +560,8 @@ function scheduleCanary(opt) {
 export function verifyTolerance(base, run, tol = {}) {
   const t = { speed: 0.08, reuse: 0.15, rss: 0.05, qualityTasks: 1, ...tol };
   const reps = { base: base.reps ?? null, run: run.reps ?? null, ok: (run.reps ?? 0) >= MIN_REPS && (base.reps ?? 0) >= MIN_REPS };
+  const dirty = contaminatedReason('the re-measurement', run) ?? contaminatedReason('the baseline', base);
+  if (dirty) return { verdict: 'INVALID', tol: t, rows: [], reps, reason: dirty };
   const rows = SPEED.map((k) => { const a = base.medians[k], b = run.medians[k]; const d = a ? (b - a) / a : 0; return { metric: k, base: a, run: b, delta: d, ok: Math.abs(d) <= t.speed }; });
   const ru = (() => { const a = base.medians.reuseMs, b = run.medians.reuseMs; const d = a ? (b - a) / a : 0; return { base: a, run: b, delta: d, ok: Math.abs(d) <= t.reuse }; })();
   const q = { base: Math.round(base.quality.score * base.quality.n), run: Math.round(run.quality.score * run.quality.n), n: base.quality.n };
@@ -507,11 +572,12 @@ export function verifyTolerance(base, run, tol = {}) {
 }
 export function printVerify(base, run, v) {
   console.log(`verify ${run.modelAlias}@${run.runtime}: "${run.name}" (${run.ts})  vs  baseline "${base.name}" (${base.ts})  flags "${run.flags}"  build ${run.serverBuild}${run.serverBuild !== base.serverBuild ? ` (baseline ${base.serverBuild})` : ''}`);
+  if (v.verdict === 'INVALID') { console.log(`  ${v.reason}`); console.log('VERIFY: INVALID (nothing compared)'); return; }
   for (const r of v.rows) console.log(`  ${r.ok ? 'ok ' : 'DRIFT'} ${r.metric.padEnd(7)} ${r.base?.toFixed(1)} -> ${r.run?.toFixed(1)}  (${(r.delta * 100).toFixed(1)}%, tol ±${(v.tol.speed * 100).toFixed(0)}%)`);
   console.log(`  ${v.reuse.ok ? 'ok ' : 'DRIFT'} reuse   ${v.reuse.base?.toFixed(0)} -> ${v.reuse.run?.toFixed(0)} ms (${(v.reuse.delta * 100).toFixed(1)}%, tol ±${(v.tol.reuse * 100).toFixed(0)}%)`);
   console.log(`  ${v.quality.ok ? 'ok ' : 'DRIFT'} quality ${v.quality.base}/${v.quality.n} -> ${v.quality.run}/${v.quality.n}  (tol -${v.tol.qualityTasks})`);
   console.log(`  ${v.memory.ok ? 'ok ' : 'DRIFT'} rss     ${v.memory.base} -> ${v.memory.run} MB (${(v.memory.delta * 100).toFixed(1)}%, tol ±${(v.tol.rss * 100).toFixed(0)}%)`);
-  console.log(`  reps ${v.reps.run ?? '?'} vs baseline ${v.reps.base ?? '?'}`);
+  console.log(`  reps ${v.reps.run ?? '?'} vs baseline ${v.reps.base ?? '?'}  (clean reps ${run.cleanReps?.length ?? '?'} / ${base.cleanReps?.length ?? '?'})`);
   console.log(`VERIFY: ${v.verdict}${v.verdict === 'DRIFT' ? ' (same machine? OrbStack/other sessions running? macOS/llama.cpp updated? — re-record with: node bench.mjs baseline <name>)' : ''}`);
 }
 /** `alias@runtime`, a baseline/run path, or a bare run name under ledger/runs (newest match). */

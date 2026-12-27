@@ -10,7 +10,7 @@ import path from 'node:path';
 const LEDGER = fs.mkdtempSync(path.join(os.tmpdir(), 'lls-baseline-'));
 process.env.LLAMA_LEDGER_DIR = LEDGER;
 const B = await import('../bench/bench.mjs');
-const { verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryPlist, normalizeResult, resolveRef, MIN_REPS } = B;
+const { verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians } = B;
 
 const MED = { tg256: 82, tg32k: 72, pp8k: 1320, pp32k: 1341, reuseMs: 450, par2: 108, rssMB: 50000 };
 const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
@@ -55,6 +55,39 @@ test('canary: > 5% slower decode or > 50% slower reuse is a REGRESSION', () => {
   assert.equal(canaryVerdict(base, { tg256: 77.5, reuseMs: 450 }).verdict, 'REGRESSION');   // -5.5%
   assert.equal(canaryVerdict(base, { tg256: 82, reuseMs: 700 }).verdict, 'REGRESSION');    // +55%
   assert.equal(canaryVerdict(base, { tg256: 90, reuseMs: 300 }).verdict, 'ok');
+});
+
+test('load guard: what counts as busy, how a window is folded, and that only clean reps feed the medians', () => {
+  const snap = (o) => ({ docker: false, download: false, orb: 0, load1: 1, busy: false, ...o });
+  assert.equal(isBusy(snap()), false);
+  assert.equal(isBusy(snap({ docker: true })), true, 'a docker run is busy even before its CPU shows');
+  assert.equal(isBusy(snap({ download: true })), true);
+  assert.equal(isBusy(snap({ orb: 60 })), true); assert.equal(isBusy(snap({ orb: 59 })), false);
+  assert.equal(isBusy(snap({ load1: 4 })), true); assert.equal(isBusy(snap({ load1: 3.99 })), false);
+  assert.equal(isBusy(null), false);
+  const a = aggregateLoad([snap(), snap({ docker: true, orb: 113, load1: 5.8 }), snap({ orb: 30 })]);
+  assert.equal(a.samples, 3); assert.equal(a.busy, true); assert.equal(a.maxOrb, 113); assert.equal(a.maxLoad1, 5.8);
+  assert.deepEqual(a.reasons, ['docker run', 'orbstack 113%', 'load 5.8']);
+  assert.equal(aggregateLoad([]).busy, false); assert.equal(aggregateLoad([null, undefined]).samples, 0);
+  assert.match(fmtLoad(a), /^BUSY \(docker run, orbstack 113%, load 5\.8\)$/);
+  assert.match(fmtLoad(aggregateLoad([snap()])), /^clean \(orb <=0%, load <=1\)$/);
+  assert.equal(fmtLoad(null), 'no samples');
+  // five reps, 1-3 clean, 4-5 measured under load: medians come from the clean reps only
+  const m = { tg256: [95.9, 91.3, 95.0, 86.0, 68.9], load: [snap(), snap(), snap(), snap({ docker: true }), snap({ docker: true, load1: 5 })] };
+  const { cleanReps, tg256 } = cleanMedians(m, ['tg256']);
+  assert.deepEqual(cleanReps, [0, 1, 2]); assert.equal(tg256, 95.0, 'median of the three clean reps, not 91.3 of all five');
+  const allBusy = cleanMedians({ tg256: [50, 60], load: [snap({ docker: true }), snap({ docker: true })] }, ['tg256']);
+  assert.deepEqual(allBusy.cleanReps, []); assert.equal(allBusy.tg256, 60, 'every rep busy: the raw median is kept for the record, the run itself is refused');
+});
+
+test('canary decision: with no clean rep the verdict is busy (inconclusive), never an alarm', () => {
+  const base = res();
+  const busy = { busy: true, reasons: ['docker run'] };
+  assert.equal(canaryDecision(base, { tg256: 80, reuseMs: 450, load: [null, null, null], cleanReps: [0, 1, 2] }).verdict, 'ok');
+  assert.equal(canaryDecision(base, { tg256: 77, reuseMs: 450, load: [busy, busy, busy], cleanReps: [] }).verdict, 'busy');
+  assert.deepEqual(canaryDecision(base, { tg256: 77, reuseMs: 450, load: [busy, busy, busy], cleanReps: [] }).busyReps, [1, 2, 3]);
+  assert.equal(canaryDecision(base, { tg256: 77, reuseMs: 450, load: [busy, null, null], cleanReps: [1, 2] }).verdict, 'REGRESSION', 'a clean-rep median that is slow is still an alarm');
+  assert.equal(canaryDecision(base, { tg256: 80, reuseMs: 450, load: [null, null, null], cleanReps: [0, 1, 2] }).verdict, 'ok');
 });
 
 test('canary plist: label, calendar time, paths, escaping, no RunAtLoad', () => {

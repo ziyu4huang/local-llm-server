@@ -16,10 +16,10 @@ jobs:
       # look for a file named with quote characters (the first CI run failed exactly that way).
       - name: shell syntax
         run: |
-          for f in bin/*.sh bin/llama-runtime; do bash -n "$f"; done
+          for f in bin/*.sh bench/*.sh bin/llama-runtime; do bash -n "$f"; done
       - name: shellcheck
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck && shellcheck -S warning bin/*.sh bin/llama-runtime
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck && shellcheck -S warning bin/*.sh bench/*.sh bin/llama-runtime
       - name: tests
         run: node --test --test-timeout=90000 'tests/**/*.test.mjs'
       - name: mcp handshake

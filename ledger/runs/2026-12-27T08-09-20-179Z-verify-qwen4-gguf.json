@@ -1,0 +1,107 @@
+{
+  "name": "verify-qwen4-gguf",
+  "ts": "2026-12-27T08:09:20.179Z",
+  "goal": null,
+  "modelAlias": "qwen4-gguf",
+  "runtime": "brew",
+  "signature": "--jinja -fa on --mmproj /Users/huangziyu/Models/local-llm-server/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on",
+  "extra": "",
+  "draft": null,
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "loadSec": 3,
+  "rssMB": 34601,
+  "rssAfterMB": 50602,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      83.99126490844952,
+      87.67146647890075,
+      85.21719021212064,
+      75.1534899512416,
+      76.04791794220895
+    ],
+    "tg32k": [
+      73.27634636665704,
+      77.24243887396881,
+      74.73322436936148,
+      73.02717097608117,
+      71.34721162506285
+    ],
+    "pp8k": [
+      1187.1977102094738,
+      1367.0066371460566,
+      1325.611919046212,
+      1271.6140654046935,
+      1233.9793772679084
+    ],
+    "pp32k": [
+      1281.9931549794073,
+      1377.936728572966,
+      1308.8823460823612,
+      1236.1540058731314,
+      1225.751834156274
+    ],
+    "reuseMs": [
+      443.922,
+      447.824,
+      462.672,
+      484.951,
+      493.649
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      113.31538287313577,
+      111.98635353699906,
+      97.84015923581228,
+      101.34683474586576,
+      100.93846946766368
+    ]
+  },
+  "medians": {
+    "tg256": 83.99126490844952,
+    "tg32k": 73.27634636665704,
+    "pp8k": 1271.6140654046935,
+    "pp32k": 1281.9931549794073,
+    "reuseMs": 462.672,
+    "reuseEvalN": 525,
+    "par2": 101.34683474586576
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null
+}

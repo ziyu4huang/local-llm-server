@@ -1,7 +1,7 @@
 // gate.test.mjs — the promotion rules as pure functions (no server involved).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gate, confirmGate, median, MIN_REPS } from '../bench/bench.mjs';
+import { gate, confirmGate, median, verifyTolerance, MIN_REPS } from '../bench/bench.mjs';
 
 // candidate: goal +9.8%, every guard within -2%..+10%, same quality and repetition
 const MED = { tg256: 90, tg32k: 72, pp8k: 1300, pp32k: 1300, reuseMs: 460, par2: 110, rssMB: 50000 };
@@ -58,6 +58,21 @@ test('gate: fewer than MIN_REPS reps on either side is INVALID (never a verdict,
   assert.equal(confirmGate(thin, gate(run(), base())).verdict, 'INVALID');
   assert.equal(confirmGate(gate(run(), base()), thin).verdict, 'INVALID');
   assert.equal(gate(run({ reps: 5 }), base()).verdict, 'PASS', 'more reps is fine');
+});
+
+test('gate/verify: a run measured under load is INVALID on either side (the load sampler flagged reps)', () => {
+  const busy = { busy: true, reasons: ['docker run', 'orbstack 113%'], samples: 20, maxOrb: 113, maxLoad1: 5.8 };
+  const contaminated = (over = {}) => run({ load: { perRep: [null, busy, busy], busyReps: [2, 3], contaminated: true, cleanReps: [0] }, ...over });
+  const g = gate(contaminated(), base());
+  assert.equal(g.verdict, 'INVALID'); assert.match(g.reason, /candidate measured under load \(reps 2, 3: docker run\+orbstack 113%/);
+  assert.equal(gate(run(), contaminated({ name: 'base' })).verdict, 'INVALID', 'a contaminated baseline is no reference');
+  assert.match(gate(run(), contaminated({ name: 'base' })).reason, /the baseline measured under load/);
+  assert.equal(gate(run(), base()).verdict, 'PASS', 'runs without a load record (pre-sampler) are still gateable');
+  assert.equal(gate(run(), base()).clean.cand, null, 'and their clean-rep count is unknown, not zero');
+  const clean = { busy: false, reasons: [], samples: 20, maxOrb: 0, maxLoad1: 1 };
+  assert.equal(gate(run({ cleanReps: [0, 1, 2], load: { perRep: [clean, clean, clean], busyReps: [], contaminated: false, cleanReps: [0, 1, 2] } }), base()).verdict, 'PASS');
+  assert.equal(verifyTolerance(contaminated(), base()).verdict, 'INVALID');
+  assert.equal(verifyTolerance(run(), contaminated({ name: 'base' })).verdict, 'INVALID');
 });
 
 test('median: odd/even counts and non-numbers', () => {
