@@ -1,0 +1,17 @@
+task	attempt	steps	prompt_tokens	output_tokens	cache_read_tokens	wall_min
+cvdp_copilot_axi_register_0001	g1	21	14516	7619	574808	18
+cvdp_copilot_axi_register_0001	q1	26	16113	12959	778467	7
+cvdp_copilot_barrel_shifter_0064	g1	14	13719	4352	337788	9
+cvdp_copilot_barrel_shifter_0064	q1	25	9325	12261	728248	4
+cvdp_copilot_bus_arbiter_0001	g1	12	12750	3168	263734	9
+cvdp_copilot_bus_arbiter_0001	q1	35	19739	15314	1102741	5
+cvdp_copilot_cdc_pulse_synchronizer_0013	g1	12	10693	2721	299523	8
+cvdp_copilot_cdc_pulse_synchronizer_0013	q1	55	24307	22002	2462178	9
+cvdp_copilot_fsm_seq_detector_0023	g1	10	9448	3018	239613	9
+cvdp_copilot_fsm_seq_detector_0023	q1	37	7866	19210	1175202	8
+cvdp_copilot_gray_to_binary_0001	g1	13	5036	3387	282628	10
+cvdp_copilot_gray_to_binary_0001	q1	20	29476	9233	680102	4
+cvdp_copilot_lfsr_0007	g1	12	12980	3359	266540	7
+cvdp_copilot_lfsr_0007	q1	119	29890	33681	5678939	21
+cvdp_copilot_ping_pong_buffer_0001	g1	13	12011	4619	299527	7
+cvdp_copilot_ping_pong_buffer_0001	q1	111	33596	52526	6306551	21

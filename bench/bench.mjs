@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bench.mjs — fair, regression-protected A/B benchmark for the local llm server.
 //
-//   node bench.mjs run <name> [--model <alias>] [--runtime <name>] [--flags "<flags>"] [--extra "<args>"]
+//   node bench.mjs run <name> [--model <alias>] [--runtime <name>] [--flags "<flags>"] [--extra "<args>"] [--reasoning-effort low|medium|high|xhigh]
 //                              [--no-draft] [--no-mmproj] [--ctx N] [--np N] [--reps 2] [--port 2246] [--goal tg256|pp32k|tg32k|reuse|rss]
 //   node bench.mjs gate <run.json> [--base <baseline.json>] [--confirm <run2.json>] [--min-gain 0.05] [--max-regress 0.02] [--quality-tol 0]
 //   node bench.mjs promote <run.json> [--confirm <run2.json>]        # gate -> POST /flags -> ledger -> advance baseline
@@ -69,6 +69,16 @@ const TG_PROMPTS = [
   'Explain in depth how a modern out-of-order processor core handles register renaming, issue queues, memory ordering and branch prediction, with concrete examples.',
 ];
 const THINK_OFF = { chat_template_kwargs: { enable_thinking: false } };
+// Models that cannot stop thinking (Glimmer: low/medium/high/xhigh only) need a reasoning_effort on the
+// wire and a wider answer budget in the exact-answer probe (thinking tokens count against max_tokens).
+let REQ = { think: THINK_OFF, qualityMax: 24, reasoningEffort: null };
+export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+export const requestShape = () => ({ think: REQ.think, qualityMax: REQ.qualityMax, reasoningEffort: REQ.reasoningEffort });
+export function applyReasoningEffort(level) {
+  if (level == null || level === '' || level === 'off') { REQ = { think: THINK_OFF, qualityMax: 24, reasoningEffort: null }; return REQ; }
+  if (!REASONING_EFFORTS.includes(level)) throw new Error(`--reasoning-effort must be one of ${REASONING_EFFORTS.join('|')} (or off)`);
+  REQ = { think: { reasoning_effort: level }, qualityMax: 200, reasoningEffort: level }; return REQ;
+}
 
 // ---------- http helpers ----------
 function request(port, method, urlPath, body, timeoutMs = 600000) {
@@ -82,7 +92,7 @@ function request(port, method, urlPath, body, timeoutMs = 600000) {
   });
 }
 async function chat(port, messages, extra = {}) {
-  const r = await request(port, 'POST', '/v1/chat/completions', { model: 'bench', messages, temperature: 0, max_tokens: 32, ...THINK_OFF, ...extra });
+  const r = await request(port, 'POST', '/v1/chat/completions', { model: 'bench', messages, temperature: 0, max_tokens: 32, ...REQ.think, ...extra });
   if (r.status !== 200) throw new Error(`chat ${r.status}: ${r.body.slice(0, 200)}`);
   return JSON.parse(r.body);
 }
@@ -146,7 +156,7 @@ async function par2(port, seed) {
 export async function quality(port) {
   const fails = [];
   for (const [q, a] of QUALITY) {
-    const d = await chat(port, [{ role: 'user', content: q }], { max_tokens: 24 });
+    const d = await chat(port, [{ role: 'user', content: q }], { max_tokens: REQ.qualityMax });
     const got = norm(d.choices?.[0]?.message?.content);
     const want = norm(a);
     const ok = want.includes(':') ? got.replace(/\s/g, '') === want : got === want;
@@ -309,7 +319,8 @@ async function measureCanary(port, name, sampler = null) {
 // ---------- run / baseline ----------
 /** Measure one candidate end to end (hold production, start a bench server, warm up, reps, quality,
  *  repetition, release production) and write ledger/runs/<ts>-<name>.json. Returns { file, result }. */
-async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepProd = false }) {
+async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepProd = false, reasoningEffort = null }) {
+  applyReasoningEffort(reasoningEffort);
   fs.mkdirSync(RUNS, { recursive: true }); fs.mkdirSync(BASELINE_DIR, { recursive: true }); fs.mkdirSync(VERIFY_DIR, { recursive: true });
   const prod = keepProd ? { ctl: Number(c.conf.CONTROL_PORT), held: false } : await holdProduction(c.conf);
  const sampler = startLoadSampler();
@@ -328,7 +339,7 @@ async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepP
     const result = {
       name, ts: new Date().toISOString(), goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
       signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
-      model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin,
+      model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin, reasoningEffort: REQ.reasoningEffort,
       loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(reps), raw, medians, cleanReps: cleanReps ?? [], load, quality: q, repetition: rep, draftLine,
     };
     const file = path.join(RUNS, `${result.ts.replace(/[:.]/g, '-')}-${name}.json`);
@@ -349,7 +360,7 @@ async function cmdRun(args, { asBaseline = false } = {}) {
   const { opt, pos } = parseOpts(args, { reps: MIN_REPS, port: 2246, goal: null });
   const name = pos[0]; if (!name) throw new Error(`${asBaseline ? 'baseline' : 'run'} <name> required`);
   const c = resolveCandidate(opt);
-  const { file, result } = await measureCandidate(c, { name, reps: opt.reps, goal: opt.goal, port: Number(opt.port), keepProd: opt.keepProd });
+  const { file, result } = await measureCandidate(c, { name, reps: opt.reps, goal: opt.goal, port: Number(opt.port), keepProd: opt.keepProd, reasoningEffort: opt.reasoningEffort ?? null });
   if (asBaseline) recordBaseline(result, file, { allowBusy: opt.allowBusy });
   return file;
 }
@@ -497,6 +508,7 @@ async function cmdCanary(args) {
     const { busy, why } = canaryBusy(st);
     if (busy) { console.log(`CANARY: skipped (${why}) — use --force to run anyway`); return; }
   }
+  applyReasoningEffort(b.reasoningEffort ?? null);   // the canary measures the baseline's exact request shape
   const port = 2246;
   const prod = await holdProduction(c.conf);
   let srv; let m; let rss; let build;
@@ -645,7 +657,7 @@ async function cmdVerifyBaseline(args) {
   const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
   // the baseline's exact configuration, whatever the registry says today
   const c = resolveCandidate({ model: alias, runtime, flags: base.flags, ctx: base.ctx, np: base.np, noDraft: !base.draft, noMmproj: !base.mmproj, extra: base.extra || '' });
-  const { file, result } = await measureCandidate(c, { name: `verify-${alias}`, reps: base.reps ?? MIN_REPS });
+  const { file, result } = await measureCandidate(c, { name: `verify-${alias}`, reps: base.reps ?? MIN_REPS, reasoningEffort: base.reasoningEffort ?? null });
   const v = verifyTolerance(base, result, opt.tol !== undefined ? { speed: +opt.tol, reuse: +opt.tol } : {});
   printVerify(base, result, v);
   fs.mkdirSync(VERIFY_DIR, { recursive: true });

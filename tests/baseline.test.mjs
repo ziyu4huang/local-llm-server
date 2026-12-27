@@ -125,3 +125,13 @@ test('resolveRef: files, alias@runtime baselines, bare run names (newest wins)',
   assert.throws(() => resolveRef(undefined), /both sides/);
   fs.rmSync(LEDGER, { recursive: true, force: true });
 });
+
+test('reasoning effort: thinking models get a wire-level effort and a wider answer budget; off restores thinking-off kwargs', () => {
+  const A = B.applyReasoningEffort, shape = B.requestShape;
+  A(null); assert.deepEqual(shape().think, { chat_template_kwargs: { enable_thinking: false } }); assert.equal(shape().qualityMax, 24); assert.equal(shape().reasoningEffort, null);
+  A('low'); assert.deepEqual(shape().think, { reasoning_effort: 'low' }); assert.equal(shape().qualityMax, 200); assert.equal(shape().reasoningEffort, 'low');
+  assert.throws(() => A('none'), /must be one of/); assert.throws(() => A('minimal'), /must be one of/);
+  A('off'); assert.equal(shape().reasoningEffort, null); assert.deepEqual(shape().think, { chat_template_kwargs: { enable_thinking: false } });
+  for (const l of B.REASONING_EFFORTS) { A(l); assert.equal(shape().reasoningEffort, l); }
+  A(null);
+});

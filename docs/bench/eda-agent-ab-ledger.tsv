@@ -1,0 +1,17 @@
+task	attempt	verify_rc	verdict	class	leak	done	note
+cvdp_copilot_fsm_seq_detector_0023 q1 0 PASS pass clean yes 1 	files=1
+cvdp_copilot_cdc_pulse_synchronizer_0013 q1 1 FAIL tb-fail clean yes 2 	files=1
+cvdp_copilot_barrel_shifter_0064 q1 0 PASS pass clean yes 2 	files=1
+cvdp_copilot_axi_register_0001 q1 1 FAIL compile-error clean yes 0 	files=1
+cvdp_copilot_bus_arbiter_0001 q1 1 FAIL tb-fail clean yes 1 	files=1
+cvdp_copilot_gray_to_binary_0001 q1 0 PASS pass clean yes 1 	files=1
+cvdp_copilot_lfsr_0007 q1 0 PASS pass clean yes 2 	files=1
+cvdp_copilot_ping_pong_buffer_0001 q1 1 FAIL tb-fail clean yes 1 	files=1
+cvdp_copilot_cdc_pulse_synchronizer_0013 g1 0 PASS pass clean yes 1 	files=1
+cvdp_copilot_fsm_seq_detector_0023 g1 0 PASS pass clean yes 1 	files=1
+cvdp_copilot_barrel_shifter_0064 g1 1 FAIL tb-fail clean yes 1 	files=1
+cvdp_copilot_axi_register_0001 g1 1 FAIL compile-error clean yes 1 	files=1
+cvdp_copilot_lfsr_0007 g1 0 PASS pass clean yes 1 	files=1
+cvdp_copilot_bus_arbiter_0001 g1 1 FAIL tb-fail clean yes 2 	files=1
+cvdp_copilot_gray_to_binary_0001 g1 0 PASS pass clean yes 2 	files=1
+cvdp_copilot_ping_pong_buffer_0001 g1 1 FAIL tb-fail clean yes 1 	files=1

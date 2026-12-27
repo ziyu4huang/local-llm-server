@@ -139,6 +139,7 @@ edit, how a candidate becomes production, where every lesson is recorded).
 ## Status
 
 Working, in daily use: daemon + routing + registry, menu bar, DSH plugin (v0.2.0, `models`/`load`/`unload`),
-CLI, MCP server, bench gate + verify-baseline + compare + daily canary, 48 tests, CI. **Deferred by decision**: the next benchmark round (DFlash2
-drafter, llama.cpp runtime upgrade, UD quants) waits for an explicit go; Glimmer 1.5 is registered but
-its weights are not downloaded (~25 GB). Plan, status and open items: [docs/ROADMAP-zh-TW.md](docs/ROADMAP-zh-TW.md).
+CLI, MCP server, bench gate + verify-baseline + compare + daily canary, 52 tests, CI. Models: qwen4-gguf (default) and
+Muse Glimmer 1.5 30B (second opinion; text-only on the Homebrew runtime, thinks by default). **EDA-agent A/B on 8
+taskpacks: qwen4 4/8 vs Glimmer 4/8** — equal correctness and wall time, Glimmer 4× fewer steps/tokens, qwen4 4× faster
+per token ([docs/bench/eda-agent-ab.md](docs/bench/eda-agent-ab.md)). Plan and open items: [docs/ROADMAP-zh-TW.md](docs/ROADMAP-zh-TW.md).
