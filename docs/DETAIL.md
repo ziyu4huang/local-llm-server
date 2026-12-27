@@ -97,7 +97,8 @@ slow); medians of **≥ 3 reps on both sides** (`MIN_REPS`; fewer is `INVALID` �
 never ledgered); two independent runs with `--confirm` for promotion; the whole run happens behind
 `bench/when-quiet.sh` (no `docker run`, OrbStack < 60 % CPU, load < 4, no download, three checks a
 minute apart) because a busy desktop moves tok/s by more than the guards allow. The run itself also
-samples the load every 2 s (docker run, download, OrbStack ≥ 60 % CPU, load ≥ 4): busy reps are dropped
+samples the load every 2 s (docker run, download, OrbStack ≥ 60 % CPU, other processes' CPU ≥ 400 %, WindowServer
+≥ 50 %; the bench server itself is excluded — its threads push the load average to ~4.2 on their own): busy reps are dropped
 from the median and recorded in `load.perRep`; fewer than `MIN_REPS` clean reps makes the run `INVALID`.
 
 Verdict (`gate()`, pure, unit-tested): PASS = goal ≥ +5 % **and** all guards (other speed metrics

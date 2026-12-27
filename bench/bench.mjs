@@ -211,26 +211,37 @@ function candidateArgs(c, port) {
 // ---------- load guard (K0087): a run is only a measurement if nothing else was loading the machine ----------
 // The quiet gate (when-quiet.sh) only sees the start; the other session's docker phases came up mid-run
 // (tg256 95.9 -> 68.9 over five reps), so the run itself samples the load and marks busy reps.
-export const BUSY = { orbstackCpu: 60, load1: 4 };
-/** One cheap snapshot (~40 ms) of what moves tok/s on this desktop: a docker run, a model download, OrbStack CPU, 1-min load. */
+export const BUSY = { orbstackCpu: 60, otherCpu: 400, windowServer: 50 };   // calibrated above an active DSH web GUI's floor (WindowServer ~30 %, other ~200 %)   // load1 is recorded but not judged: the bench server's own threads push it past 4
+/** One cheap snapshot (~40 ms) of what moves tok/s on this desktop: a docker run, a model download, OrbStack CPU, the CPU of every other process (the bench server itself is excluded — its own threads push the load average past 4). */
+/** CPU % of everything that is neither the bench server nor OrbStack (OrbStack has its own rule);
+ *  macOS `ps` %cpu is a one-minute decaying average, i.e. sustained load — what perturbs tok/s. */
+export function otherCpu(procs) {
+  return Math.round(procs.filter((p) => !/llama-server|OrbStack Helper/.test(p.comm)).reduce((s, p) => s + (p.cpu || 0), 0));
+}
+export function parsePs(text) {
+  return text.split('\n').slice(1).map((l) => { const m = l.trim().match(/^([\d.]+)\s+(.*)$/); return m ? { cpu: +m[1], comm: m[2].split('/').pop() } : null; }).filter(Boolean);
+}
 export function loadSnapshot() {
   const sh = (cmd, args) => { try { return spawnSync(cmd, args, { encoding: 'utf8', timeout: 2000 }).stdout || ''; } catch { return ''; } };
   const docker = sh('pgrep', ['-f', 'docker run']).trim() !== '';
   const download = sh('pgrep', ['-f', 'hf download|huggingface-cli download']).trim() !== '';
-  const orb = Math.round(sh('ps', ['-Ao', 'pcpu,comm']).split('\n').filter((l) => /OrbStack Helper/.test(l)).reduce((s, l) => s + Number(l.trim().split(/\s+/)[0] || 0), 0));
+  const procs = parsePs(sh('ps', ['-Ao', 'pcpu,comm']));
+  const orb = Math.round(procs.filter((p) => p.comm === 'OrbStack Helper').reduce((s, p) => s + p.cpu, 0));
+  const other = otherCpu(procs);
+  const win = Math.round(procs.filter((p) => p.comm === 'WindowServer').reduce((s, p) => s + p.cpu, 0));   // GUI compositing = GPU contention, invisible to CPU totals
   const load1 = os.loadavg()[0];
-  return { ts: Date.now(), docker, download, orb, load1: +load1.toFixed(2), busy: docker || download || orb >= BUSY.orbstackCpu || load1 >= BUSY.load1 };
+  return { ts: Date.now(), docker, download, orb, other, win, load1: +load1.toFixed(2), busy: docker || download || orb >= BUSY.orbstackCpu || other >= BUSY.otherCpu || win >= BUSY.windowServer };
 }
-export const isBusy = (s) => !!(s && (s.busy || s.docker || s.download || (s.orb ?? 0) >= BUSY.orbstackCpu || (s.load1 ?? 0) >= BUSY.load1));
+export const isBusy = (s) => !!(s && (s.busy || s.docker || s.download || (s.orb ?? 0) >= BUSY.orbstackCpu || (s.other ?? 0) >= BUSY.otherCpu || (s.win ?? 0) >= BUSY.windowServer));
 /** Fold a window of snapshots into one line: busy if any sample was busy, with the maxima and the reasons. */
 export function aggregateLoad(samples) {
  const ss = samples.filter(Boolean);
- const reasons = new Set(); for (const s of ss.filter(isBusy)) { if (s.docker) reasons.add('docker run'); if (s.download) reasons.add('download'); if ((s.orb ?? 0) >= BUSY.orbstackCpu) reasons.add(`orbstack ${s.orb}%`); if ((s.load1 ?? 0) >= BUSY.load1) reasons.add(`load ${s.load1}`); }
- return { samples: ss.length, busy: ss.some(isBusy), maxOrb: Math.max(0, ...ss.map((s) => s.orb ?? 0)), maxLoad1: Math.max(0, ...ss.map((s) => s.load1 ?? 0)), reasons: [...reasons] };
+ const reasons = new Set(); for (const s of ss.filter(isBusy)) { if (s.docker) reasons.add('docker run'); if (s.download) reasons.add('download'); if ((s.orb ?? 0) >= BUSY.orbstackCpu) reasons.add(`orbstack ${s.orb}%`); if ((s.other ?? 0) >= BUSY.otherCpu) reasons.add(`other cpu ${s.other}%`); if ((s.win ?? 0) >= BUSY.windowServer) reasons.add(`gui (WindowServer ${s.win}%)`); }
+ return { samples: ss.length, busy: ss.some(isBusy), maxOrb: Math.max(0, ...ss.map((s) => s.orb ?? 0)), maxLoad1: Math.max(0, ...ss.map((s) => s.load1 ?? 0)), maxOther: Math.max(0, ...ss.map((s) => s.other ?? 0)), maxWin: Math.max(0, ...ss.map((s) => s.win ?? 0)), reasons: [...reasons] };
 }
 /** A run is contaminated when fewer than MIN_REPS reps were measured on a quiet machine (busy reps are dropped from the median). */
 export const isContaminated = (cleanReps) => (cleanReps?.length ?? 0) < MIN_REPS;
-export const fmtLoad = (a) => !a?.samples ? 'no samples' : a.busy ? `BUSY (${a.reasons.join(', ')})` : `clean (orb <=${a.maxOrb}%, load <=${a.maxLoad1})`;
+export const fmtLoad = (a) => !a?.samples ? 'no samples' : a.busy ? `BUSY (${a.reasons.join(', ')})` : `clean (orb <=${a.maxOrb}%, other cpu <=${a.maxOther}%, load <=${a.maxLoad1})`;
 /** Sample the load every 2 s while a measurement runs; `since(mark)` folds the samples after `mark`. */
 function startLoadSampler() {
  const samples = []; let stop = false;

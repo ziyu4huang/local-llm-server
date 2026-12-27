@@ -10,7 +10,7 @@ import path from 'node:path';
 const LEDGER = fs.mkdtempSync(path.join(os.tmpdir(), 'lls-baseline-'));
 process.env.LLAMA_LEDGER_DIR = LEDGER;
 const B = await import('../bench/bench.mjs');
-const { verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians } = B;
+const { verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians, otherCpu, parsePs } = B;
 
 const MED = { tg256: 82, tg32k: 72, pp8k: 1320, pp32k: 1341, reuseMs: 450, par2: 108, rssMB: 50000 };
 const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
@@ -58,19 +58,26 @@ test('canary: > 5% slower decode or > 50% slower reuse is a REGRESSION', () => {
 });
 
 test('load guard: what counts as busy, how a window is folded, and that only clean reps feed the medians', () => {
-  const snap = (o) => ({ docker: false, download: false, orb: 0, load1: 1, busy: false, ...o });
+  const snap = (o) => ({ docker: false, download: false, orb: 0, other: 0, load1: 1, busy: false, ...o });
   assert.equal(isBusy(snap()), false);
   assert.equal(isBusy(snap({ docker: true })), true, 'a docker run is busy even before its CPU shows');
   assert.equal(isBusy(snap({ download: true })), true);
   assert.equal(isBusy(snap({ orb: 60 })), true); assert.equal(isBusy(snap({ orb: 59 })), false);
-  assert.equal(isBusy(snap({ load1: 4 })), true); assert.equal(isBusy(snap({ load1: 3.99 })), false);
+  assert.equal(isBusy(snap({ other: 400 })), true, 'four cores of other processes'); assert.equal(isBusy(snap({ other: 399 })), false);
+  assert.equal(isBusy(snap({ load1: 9 })), false, 'the load average is recorded, never judged: the bench server itself pushes it past 4');
+  assert.equal(isBusy(snap({ win: 50 })), true, 'heavy GUI compositing is GPU contention'); assert.equal(isBusy(snap({ win: 30 })), false, 'the DSH web GUI alone sits at ~30 %');
   assert.equal(isBusy(null), false);
-  const a = aggregateLoad([snap(), snap({ docker: true, orb: 113, load1: 5.8 }), snap({ orb: 30 })]);
-  assert.equal(a.samples, 3); assert.equal(a.busy, true); assert.equal(a.maxOrb, 113); assert.equal(a.maxLoad1, 5.8);
-  assert.deepEqual(a.reasons, ['docker run', 'orbstack 113%', 'load 5.8']);
+  // the per-process view: the bench server and OrbStack never count toward "other" (OrbStack has its own rule)
+  const procs = B.parsePs('%CPU COMM\n  12.5 /Applications/OrbStack.app/X/OrbStack Helper\n 400.0 /opt/homebrew/bin/llama-server\n 150.2 /path/to/clang\n   3.1 /System/App/Safari\n garbled line');
+  assert.deepEqual(procs.map((p) => p.comm), ['OrbStack Helper', 'llama-server', 'clang', 'Safari']);
+  assert.equal(B.otherCpu(procs), 153, 'clang + Safari only');
+  assert.equal(B.otherCpu([]), 0);
+  const a = aggregateLoad([snap(), snap({ docker: true, orb: 113, other: 420, win: 31, load1: 5.8 }), snap({ orb: 30 })]);
+  assert.equal(a.samples, 3); assert.equal(a.busy, true); assert.equal(a.maxOrb, 113); assert.equal(a.maxOther, 420); assert.equal(a.maxLoad1, 5.8);
+  assert.deepEqual(a.reasons, ['docker run', 'orbstack 113%', 'other cpu 420%', 'gui (WindowServer 31%)']);
   assert.equal(aggregateLoad([]).busy, false); assert.equal(aggregateLoad([null, undefined]).samples, 0);
-  assert.match(fmtLoad(a), /^BUSY \(docker run, orbstack 113%, load 5\.8\)$/);
-  assert.match(fmtLoad(aggregateLoad([snap()])), /^clean \(orb <=0%, load <=1\)$/);
+  assert.match(fmtLoad(a), /^BUSY \(docker run, orbstack 113%, other cpu 420%, gui \(WindowServer 31%\)\)$/);
+  assert.match(fmtLoad(aggregateLoad([snap()])), /^clean \(orb <=0%, other cpu <=0%, load <=1\)$/);
   assert.equal(fmtLoad(null), 'no samples');
   // five reps, 1-3 clean, 4-5 measured under load: medians come from the clean reps only
   const m = { tg256: [95.9, 91.3, 95.0, 86.0, 68.9], load: [snap(), snap(), snap(), snap({ docker: true }), snap({ docker: true, load1: 5 })] };
