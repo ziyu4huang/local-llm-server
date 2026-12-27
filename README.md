@@ -111,6 +111,7 @@ quality probe not below baseline, repetition not worse, **≥ 3 reps on both sid
 held (all models unloaded) for the duration (released in a `finally`); nothing else touches the GPU.
 Results: [ledger/runs.tsv](ledger/runs.tsv). Research and verdicts so far: [docs/DETAIL.md](docs/DETAIL.md),
 [docs/research-speedups.md](docs/research-speedups.md), [docs/models/](docs/models/).
+Reps measured under load (sampled every 2 s during the run) are dropped from the median; fewer than 3 clean reps is `INVALID`.
 The baseline itself is re-checked with `verify-baseline` (drift in either direction → re-record); the
 daily canary surfaces a silent slowdown as a ⚠️ in the menu bar (48 h) and a `REGRESSION` ledger row.
 
