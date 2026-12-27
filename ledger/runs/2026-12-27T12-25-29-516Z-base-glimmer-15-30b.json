@@ -1,0 +1,237 @@
+{
+  "name": "base-glimmer-15-30b",
+  "ts": "2026-12-27T12:25:29.516Z",
+  "goal": null,
+  "modelAlias": "glimmer-15-30b",
+  "runtime": "brew",
+  "signature": "-fa on --jinja -ngl 999 -ngld 999",
+  "flags": "-fa on --jinja -ngl 999 -ngld 999",
+  "extra": "",
+  "draft": null,
+  "mmproj": false,
+  "ctx": "262144",
+  "np": "2",
+  "model": "Muse-Glimmer-1.5-30B-SB-Q6_K_XL.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": "low",
+  "steady": {
+    "reached": true,
+    "sec": 286,
+    "firstTg": 21.497559501640758,
+    "lastTg": 16.39781016942817,
+    "curve": [
+      {
+        "t": 48098,
+        "tg": 21.497559501640758
+      },
+      {
+        "t": 97954,
+        "tg": 20.578540211463306
+      },
+      {
+        "t": 159472,
+        "tg": 16.661557448121723
+      },
+      {
+        "t": 223623,
+        "tg": 15.98635131268103
+      },
+      {
+        "t": 286170,
+        "tg": 16.39781016942817
+      }
+    ]
+  },
+  "loadSec": 2.1,
+  "rssMB": 29148,
+  "rssAfterMB": 34815,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 131072, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      16.565137531242335,
+      15.582581387211503,
+      15.303405313750417,
+      15.872851858486866,
+      15.64738477281194
+    ],
+    "tg32k": [
+      14.50467061770102,
+      14.277185566963556,
+      14.492770096925375,
+      14.624846869250428,
+      13.364234938428613
+    ],
+    "pp8k": [
+      463.75238745285174,
+      443.4362427860891,
+      446.6309005458823,
+      453.01007834768217,
+      441.958987728156
+    ],
+    "pp32k": [
+      440.9768256104097,
+      426.7982013823313,
+      427.5714160789195,
+      440.46494317271913,
+      419.835375572027
+    ],
+    "reuseMs": [
+      214.587,
+      225.463,
+      221.81,
+      212.138,
+      229.944
+    ],
+    "reuseEvalN": [
+      19,
+      19,
+      19,
+      19,
+      19
+    ],
+    "par2": [
+      22.743763553044637,
+      23.138304753021334,
+      23.185389553416222,
+      23.216180434744707,
+      22.06239915308928
+    ],
+    "load": [
+      {
+        "samples": 60,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.77,
+        "maxOther": 103,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 62,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 3.13,
+        "maxOther": 181,
+        "maxWin": 44,
+        "reasons": []
+      },
+      {
+        "samples": 62,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 3.2,
+        "maxOther": 154,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 60,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 3.29,
+        "maxOther": 126,
+        "maxWin": 42,
+        "reasons": []
+      },
+      {
+        "samples": 63,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 3.74,
+        "maxOther": 250,
+        "maxWin": 45,
+        "reasons": []
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 15.64738477281194,
+    "tg32k": 14.492770096925375,
+    "pp8k": 446.6309005458823,
+    "pp32k": 427.5714160789195,
+    "reuseMs": 221.81,
+    "reuseEvalN": 19,
+    "par2": 23.138304753021334
+  },
+  "cleanReps": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "load": {
+    "perRep": [
+      {
+        "samples": 60,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.77,
+        "maxOther": 103,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 62,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 3.13,
+        "maxOther": 181,
+        "maxWin": 44,
+        "reasons": []
+      },
+      {
+        "samples": 62,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 3.2,
+        "maxOther": 154,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 60,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 3.29,
+        "maxOther": 126,
+        "maxWin": 42,
+        "reasons": []
+      },
+      {
+        "samples": 63,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 3.74,
+        "maxOther": 250,
+        "maxWin": 45,
+        "reasons": []
+      }
+    ],
+    "busyReps": [],
+    "cleanReps": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "contaminated": false
+  },
+  "quality": {
+    "score": 1,
+    "n": 30,
+    "fails": []
+  },
+  "repetition": {
+    "lines": 22,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null
+}

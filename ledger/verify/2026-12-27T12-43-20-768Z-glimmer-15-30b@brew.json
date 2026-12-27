@@ -1,0 +1,307 @@
+{
+  "name": "verify-glimmer-15-30b",
+  "ts": "2026-12-27T12:43:20.768Z",
+  "goal": null,
+  "modelAlias": "glimmer-15-30b",
+  "runtime": "brew",
+  "signature": "-fa on --jinja -ngl 999 -ngld 999",
+  "flags": "-fa on --jinja -ngl 999 -ngld 999",
+  "extra": "",
+  "draft": null,
+  "mmproj": false,
+  "ctx": "262144",
+  "np": "2",
+  "model": "Muse-Glimmer-1.5-30B-SB-Q6_K_XL.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": "low",
+  "steady": {
+    "reached": true,
+    "sec": 309,
+    "firstTg": 16.844559263341814,
+    "lastTg": 16.415977467073088,
+    "curve": [
+      {
+        "t": 61249,
+        "tg": 16.844559263341814
+      },
+      {
+        "t": 121543,
+        "tg": 17.007844356976797
+      },
+      {
+        "t": 184375,
+        "tg": 16.318319724152442
+      },
+      {
+        "t": 247022,
+        "tg": 16.365854894667248
+      },
+      {
+        "t": 309491,
+        "tg": 16.415977467073088
+      }
+    ]
+  },
+  "loadSec": 2.1,
+  "rssMB": 29148,
+  "rssAfterMB": 34815,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 131072, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      16.7478840526254,
+      16.488931077561347,
+      16.405910270994113,
+      16.487306325875554,
+      16.563392291864897
+    ],
+    "tg32k": [
+      15.232630037826503,
+      15.109826216259535,
+      15.145961632249994,
+      15.264845975608932,
+      15.155398103186036
+    ],
+    "pp8k": [
+      469.5043343391239,
+      462.9204119196548,
+      461.67068730718245,
+      462.1254563472035,
+      463.1671574395151
+    ],
+    "pp32k": [
+      447.29531603791446,
+      444.44751656329925,
+      444.3553301766896,
+      444.8098629035916,
+      445.3651966359348
+    ],
+    "reuseMs": [
+      227.229,
+      222.961,
+      225.008,
+      215.739,
+      220.413
+    ],
+    "reuseEvalN": [
+      19,
+      19,
+      19,
+      19,
+      19
+    ],
+    "par2": [
+      24.079127310131625,
+      24.272429158024934,
+      23.87170032491728,
+      24.01858773926139,
+      23.83294792459335
+    ],
+    "load": [
+      {
+        "samples": 58,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 3.2,
+        "maxOther": 110,
+        "maxWin": 47,
+        "reasons": []
+      },
+      {
+        "samples": 60,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.69,
+        "maxOther": 100,
+        "maxWin": 46,
+        "reasons": []
+      },
+      {
+        "samples": 58,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.74,
+        "maxOther": 97,
+        "maxWin": 46,
+        "reasons": []
+      },
+      {
+        "samples": 59,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 3.26,
+        "maxOther": 167,
+        "maxWin": 47,
+        "reasons": []
+      },
+      {
+        "samples": 59,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.77,
+        "maxOther": 165,
+        "maxWin": 48,
+        "reasons": []
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 16.488931077561347,
+    "tg32k": 15.155398103186036,
+    "pp8k": 462.9204119196548,
+    "pp32k": 444.8098629035916,
+    "reuseMs": 222.961,
+    "reuseEvalN": 19,
+    "par2": 24.01858773926139
+  },
+  "cleanReps": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "load": {
+    "perRep": [
+      {
+        "samples": 58,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 3.2,
+        "maxOther": 110,
+        "maxWin": 47,
+        "reasons": []
+      },
+      {
+        "samples": 60,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.69,
+        "maxOther": 100,
+        "maxWin": 46,
+        "reasons": []
+      },
+      {
+        "samples": 58,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.74,
+        "maxOther": 97,
+        "maxWin": 46,
+        "reasons": []
+      },
+      {
+        "samples": 59,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 3.26,
+        "maxOther": 167,
+        "maxWin": 47,
+        "reasons": []
+      },
+      {
+        "samples": 59,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 2.77,
+        "maxOther": 165,
+        "maxWin": 48,
+        "reasons": []
+      }
+    ],
+    "busyReps": [],
+    "cleanReps": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "contaminated": false
+  },
+  "quality": {
+    "score": 1,
+    "n": 30,
+    "fails": []
+  },
+  "repetition": {
+    "lines": 22,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null,
+  "verify": {
+    "verdict": "CONSISTENT",
+    "tol": {
+      "speed": 0.08,
+      "reuse": 0.15,
+      "rss": 0.05,
+      "qualityTasks": 1
+    },
+    "rows": [
+      {
+        "metric": "tg256",
+        "base": 15.64738477281194,
+        "run": 16.488931077561347,
+        "delta": 0.05378191416444447,
+        "ok": true
+      },
+      {
+        "metric": "tg32k",
+        "base": 14.492770096925375,
+        "run": 15.155398103186036,
+        "delta": 0.04572128046116159,
+        "ok": true
+      },
+      {
+        "metric": "pp8k",
+        "base": 446.6309005458823,
+        "run": 462.9204119196548,
+        "delta": 0.03647197574969192,
+        "ok": true
+      },
+      {
+        "metric": "pp32k",
+        "base": 427.5714160789195,
+        "run": 444.8098629035916,
+        "delta": 0.040317117039204146,
+        "ok": true
+      },
+      {
+        "metric": "par2",
+        "base": 23.138304753021334,
+        "run": 24.01858773926139,
+        "delta": 0.03804440280462247,
+        "ok": true
+      }
+    ],
+    "reuse": {
+      "base": 221.81,
+      "run": 222.961,
+      "delta": 0.005189125828411751,
+      "ok": true
+    },
+    "quality": {
+      "base": 30,
+      "run": 30,
+      "n": 30,
+      "ok": true
+    },
+    "memory": {
+      "base": 29148,
+      "run": 29148,
+      "delta": 0,
+      "ok": true
+    },
+    "reps": {
+      "base": 5,
+      "run": 5,
+      "ok": true
+    }
+  },
+  "baseline": "/Users/huangziyu/proj/local-llm-server/ledger/baseline/glimmer-15-30b@brew.json"
+}
