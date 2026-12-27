@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bench.mjs — fair, regression-protected A/B benchmark for the local llm server.
 //
-//   node bench.mjs run <name> [--model <alias>] [--runtime <name>] [--flags "<flags>"] [--extra "<args>"] [--reasoning-effort low|medium|high|xhigh]
+//   node bench.mjs run <name> [--model <alias>] [--runtime <name>] [--flags "<flags>"] [--extra "<args>"] [--reasoning-effort low|medium|high|xhigh] [--no-steady]
 //                              [--no-draft] [--no-mmproj] [--ctx N] [--np N] [--reps 2] [--port 2246] [--goal tg256|pp32k|tg32k|reuse|rss]
 //   node bench.mjs gate <run.json> [--base <baseline.json>] [--confirm <run2.json>] [--min-gain 0.05] [--max-regress 0.02] [--quality-tol 0]
 //   node bench.mjs promote <run.json> [--confirm <run2.json>]        # gate -> POST /flags -> ledger -> advance baseline
@@ -16,6 +16,9 @@
 //   * the production daemon is put on hold (all models unloaded) for the duration, so the bench
 //     owns the GPU and RAM; it is released (HOLD=false) afterwards
 //   * identical model file, deterministic seeded prompts (per metric + rep), temperature 0, thinking off
+//   * measured in the GPU's SUSTAINED steady state (pre-heat until the decode rate plateaus; the GPU
+//     throttles ~15 % after ~2 min of load, so a cold baseline vs a hot candidate is not a comparison);
+//     --no-steady measures the cold state on purpose, and gate/verify refuse mixed states
 //   * one warm-up request per instance, `--reps` repetitions per metric (default 3, the minimum
 //     for a verdict: fewer reps is INVALID, never PASS/NEUTRAL/FAIL — K0087), medians are compared
 //   * a candidate is promoted only if: goal metric gains >= --min-gain, no other speed metric
@@ -177,7 +180,7 @@ export const median = (a) => { const s = [...a].filter((x) => typeof x === 'numb
 // ---------- candidate resolution (registry + overrides) ----------
 function parseOpts(args, defaults) {
   const opt = { ...defaults }; const pos = [];
-  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md', 'json', 'schedule', 'unschedule', 'force', 'update', 'allow-busy']);
+  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md', 'json', 'schedule', 'unschedule', 'force', 'update', 'allow-busy', 'no-steady']);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
@@ -257,6 +260,32 @@ export function cleanMedians(m, keys) {
  out.cleanReps = clean;
  return out;
 }
+// ---------- thermal steady state ----------
+// This Mac throttles the GPU under sustained load with a ~2-minute time constant: ~100 tok/s for the first
+// ~100 s, then a step to ~85, back to 100 after ~150 s idle (measured 2026-12-27, _builds/thermal-test.log).
+// A candidate measured hot against a cold baseline file looks 12-18 % slower, and a --confirm run was
+// always hotter than the first. So every measurement happens in the sustained steady state: pre-heat
+// with 1024-token generations until the decode rate has plateaued, then measure.
+export const STEADY = { minSec: 150, stableRel: 0.03, stableN: 3 };
+/** Pure: is the pre-heat curve at the plateau? (>= minSec elapsed and the last stableN rates within ±stableRel of their median) */
+export function isSteady(curve, o = STEADY) {
+  if (curve.length < o.stableN) return false;
+  const last = curve.slice(-o.stableN).map((c) => c.tg);
+  const med = median(last);
+  return curve.at(-1).t >= o.minSec * 1000 && last.every((x) => Math.abs(x - med) / med <= o.stableRel);
+}
+/** Sustained generations until the plateau (or maxSec); returns the curve [{t, tg}] and how long it took. */
+async function preheat(port) {
+  const t0 = Date.now(); const curve = [];
+  while (Date.now() - t0 < 420000) {
+    const r = await tg(port, 'Write a very long, detailed essay about the history of computing.', 1024);
+    curve.push({ t: Date.now() - t0, tg: r.tps });
+    if (isSteady(curve)) break;
+  }
+  return { curve, sec: +((Date.now() - t0) / 1000).toFixed(0), reached: isSteady(curve), firstTg: curve[0]?.tg ?? null, lastTg: curve.at(-1)?.tg ?? null };
+}
+
+// ---------- bench server lifecycle ----------
 async function holdProduction(conf) {
   const ctl = Number(conf.CONTROL_PORT);
   const before = JSON.parse((await control(ctl, 'GET', '/status'))?.body || '{}');
@@ -332,14 +361,17 @@ async function measureCanary(port, name, sampler = null) {
 // ---------- run / baseline ----------
 /** Measure one candidate end to end (hold production, start a bench server, warm up, reps, quality,
  *  repetition, release production) and write ledger/runs/<ts>-<name>.json. Returns { file, result }. */
-async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepProd = false, reasoningEffort = null }) {
+async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepProd = false, reasoningEffort = null, steady = true }) {
   applyReasoningEffort(reasoningEffort);
   fs.mkdirSync(RUNS, { recursive: true }); fs.mkdirSync(BASELINE_DIR, { recursive: true }); fs.mkdirSync(VERIFY_DIR, { recursive: true });
+  const wantSteady = steady !== false;
   const prod = keepProd ? { ctl: Number(c.conf.CONTROL_PORT), held: false } : await holdProduction(c.conf);
  const sampler = startLoadSampler();
   let srv;
   try {
     srv = await startBenchServer(c, port);
+    const heat = wantSteady ? await preheat(port) : null;
+    if (heat) console.log(`pre-heat: ${heat.firstTg?.toFixed(1)} -> ${heat.lastTg?.toFixed(1)} tok/s over ${heat.sec}s (${heat.reached ? 'plateau reached' : 'maxSec hit'}) — measuring in the sustained steady state`);
     await warmUp(port, name);
     const { raw, medians, cleanReps } = await measureFull(port, name, reps, sampler);
     const q = await quality(port); console.log(`quality ${q.score * q.n}/${q.n}`);
@@ -356,6 +388,7 @@ async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepP
       name, ts: new Date().toISOString(), goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
       signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
       model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin, reasoningEffort: REQ.reasoningEffort,
+      steady: heat ? { reached: heat.reached, sec: heat.sec, firstTg: heat.firstTg, lastTg: heat.lastTg, curve: heat.curve } : null,
       loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(reps), raw, medians, cleanReps: cleanReps ?? [], load, quality: q, repetition: rep, draftLine,
     };
     const file = path.join(RUNS, `${result.ts.replace(/[:.]/g, '-')}-${name}.json`);
@@ -376,7 +409,7 @@ async function cmdRun(args, { asBaseline = false } = {}) {
   const { opt, pos } = parseOpts(args, { reps: MIN_REPS, port: 2246, goal: null });
   const name = pos[0]; if (!name) throw new Error(`${asBaseline ? 'baseline' : 'run'} <name> required`);
   const c = resolveCandidate(opt);
-  const { file, result } = await measureCandidate(c, { name, reps: opt.reps, goal: opt.goal, port: Number(opt.port), keepProd: opt.keepProd, reasoningEffort: opt.reasoningEffort ?? null });
+  const { file, result } = await measureCandidate(c, { name, reps: opt.reps, goal: opt.goal, port: Number(opt.port), keepProd: opt.keepProd, reasoningEffort: opt.reasoningEffort ?? null, steady: !opt.noSteady });
   if (asBaseline) recordBaseline(result, file, { allowBusy: opt.allowBusy });
   return file;
 }
@@ -398,6 +431,7 @@ export function gate(res, base, o = {}) {
   // A run measured under load (reps flagged by the load sampler) is not a measurement either — neither side may be one.
   const dirty = contaminatedReason('candidate', res) ?? contaminatedReason('the baseline', base);
   if (dirty) return { verdict: 'INVALID', goal, rows: [], reps, reason: `${dirty} — rerun on a quiet machine (bench/when-quiet.sh); the medians of a contaminated run are not a verdict` };
+  if (!!res.steady !== !!base.steady) return { verdict: 'INVALID', goal, rows: [], reps, reason: `mixed thermal states (candidate ${res.steady ? 'steady' : 'cold'}, baseline ${base.steady ? 'steady' : 'cold'}): the GPU throttles ~15 % after ~2 min of sustained load — measure both in the same state` };
   const clean = { base: base.cleanReps?.length ?? null, cand: res.cleanReps?.length ?? null };
   // pass = no guard violated (the goal row is informational: a missed gain is NEUTRAL, not FAIL)
   const rows = []; let pass = true;
@@ -531,6 +565,7 @@ async function cmdCanary(args) {
   const sampler = startLoadSampler();
   try {
     srv = await startBenchServer(c, port);
+    if (b.steady) { const heat = await preheat(port); console.log(`pre-heat: ${heat.firstTg?.toFixed(1)} -> ${heat.lastTg?.toFixed(1)} tok/s over ${heat.sec}s (steady-state baseline)`); }
     m = await measureCanary(port, `canary-${c.mm.alias}`, sampler);
     rss = rssMB(srv.child.pid); build = srv.info.build;
   } finally {
@@ -590,16 +625,17 @@ export function verifyTolerance(base, run, tol = {}) {
   const reps = { base: base.reps ?? null, run: run.reps ?? null, ok: (run.reps ?? 0) >= MIN_REPS && (base.reps ?? 0) >= MIN_REPS };
   const dirty = contaminatedReason('the re-measurement', run) ?? contaminatedReason('the baseline', base);
   if (dirty) return { verdict: 'INVALID', tol: t, rows: [], reps, reason: dirty };
+  if (!!run.steady !== !!base.steady) return { verdict: 'INVALID', tol: t, rows: [], reps, reason: `mixed thermal states (${run.steady ? 'steady' : 'cold'} vs ${base.steady ? 'steady' : 'cold'})` };
   const rows = SPEED.map((k) => { const a = base.medians[k], b = run.medians[k]; const d = a ? (b - a) / a : 0; return { metric: k, base: a, run: b, delta: d, ok: Math.abs(d) <= t.speed }; });
   const ru = (() => { const a = base.medians.reuseMs, b = run.medians.reuseMs; const d = a ? (b - a) / a : 0; return { base: a, run: b, delta: d, ok: Math.abs(d) <= t.reuse }; })();
   const q = { base: Math.round(base.quality.score * base.quality.n), run: Math.round(run.quality.score * run.quality.n), n: base.quality.n };
   q.ok = q.base - q.run <= t.qualityTasks;
-  const ms = (() => { const a = base.medians.rssMB, b = run.medians.rssMB; const d = a ? (b - a) / a : 0; return { base: a, run: b, delta: d, ok: Math.abs(d) <= t.rss }; })();
+  const ms = (() => { const a = base.rssMB, b = run.rssMB; const d = a ? (b - a) / a : 0; return { base: a, run: b, delta: d, ok: Math.abs(d) <= t.rss }; })();
   const verdict = !reps.ok ? 'INVALID' : rows.every((r) => r.ok) && ru.ok && q.ok && ms.ok ? 'CONSISTENT' : 'DRIFT';
   return { verdict, tol: t, rows, reuse: ru, quality: q, memory: ms, reps };
 }
 export function printVerify(base, run, v) {
-  console.log(`verify ${run.modelAlias}@${run.runtime}: "${run.name}" (${run.ts})  vs  baseline "${base.name}" (${base.ts})  flags "${run.flags}"  build ${run.serverBuild}${run.serverBuild !== base.serverBuild ? ` (baseline ${base.serverBuild})` : ''}`);
+  console.log(`verify ${run.modelAlias}@${run.runtime}: "${run.name}" (${run.ts})  vs  baseline "${base.name}" (${base.ts})  flags "${run.flags}"  build ${run.serverBuild}${run.serverBuild !== base.serverBuild ? ` (baseline ${base.serverBuild})` : ''}  thermal: ${run.steady ? `steady (pre-heat ${run.steady.sec}s)` : 'cold'} vs ${base.steady ? `steady (pre-heat ${base.steady.sec}s)` : 'cold'}`);
   if (v.verdict === 'INVALID') { console.log(`  ${v.reason}`); console.log('VERIFY: INVALID (nothing compared)'); return; }
   for (const r of v.rows) console.log(`  ${r.ok ? 'ok ' : 'DRIFT'} ${r.metric.padEnd(7)} ${r.base?.toFixed(1)} -> ${r.run?.toFixed(1)}  (${(r.delta * 100).toFixed(1)}%, tol ±${(v.tol.speed * 100).toFixed(0)}%)`);
   console.log(`  ${v.reuse.ok ? 'ok ' : 'DRIFT'} reuse   ${v.reuse.base?.toFixed(0)} -> ${v.reuse.run?.toFixed(0)} ms (${(v.reuse.delta * 100).toFixed(1)}%, tol ±${(v.tol.reuse * 100).toFixed(0)}%)`);

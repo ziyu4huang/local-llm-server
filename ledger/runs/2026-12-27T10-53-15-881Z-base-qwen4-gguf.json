@@ -1,0 +1,220 @@
+{
+  "name": "base-qwen4-gguf",
+  "ts": "2026-12-27T10:53:15.881Z",
+  "goal": null,
+  "modelAlias": "qwen4-gguf",
+  "runtime": "brew",
+  "signature": "--jinja -fa on --mmproj /Users/huangziyu/Models/local-llm-server/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on",
+  "extra": "",
+  "draft": null,
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": null,
+  "loadSec": 2,
+  "rssMB": 34603,
+  "rssAfterMB": 50604,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      100.47605951019695,
+      100.04260638059972,
+      99.54366063028704,
+      99.30215894576155,
+      89.78035500208608
+    ],
+    "tg32k": [
+      94.06896989313397,
+      93.90736388403802,
+      93.7421077416644,
+      83.74917810855601,
+      77.67039971929005
+    ],
+    "pp8k": [
+      2088.209922386498,
+      1944.067748390217,
+      1870.996215211373,
+      1703.4585726101045,
+      1479.1851158164604
+    ],
+    "pp32k": [
+      1885.7011581056506,
+      1737.3375215812991,
+      1704.0545632911244,
+      1580.2211103838,
+      1357.4077461626728
+    ],
+    "reuseMs": [
+      348.99,
+      368.027,
+      370.555,
+      415.963,
+      465.114
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      154.47222951409003,
+      154.25575848366307,
+      141.90439612005773,
+      127.77800184869966,
+      106.96455030964793
+    ],
+    "load": [
+      {
+        "samples": 13,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 2.48,
+        "maxOther": 136,
+        "maxWin": 39,
+        "reasons": []
+      },
+      {
+        "samples": 14,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 3.48,
+        "maxOther": 82,
+        "maxWin": 38,
+        "reasons": []
+      },
+      {
+        "samples": 13,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 4.71,
+        "maxOther": 125,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 15,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 4.82,
+        "maxOther": 128,
+        "maxWin": 40,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.57,
+        "maxOther": 108,
+        "maxWin": 40,
+        "reasons": []
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 99.54366063028704,
+    "tg32k": 93.7421077416644,
+    "pp8k": 1870.996215211373,
+    "pp32k": 1704.0545632911244,
+    "reuseMs": 370.555,
+    "reuseEvalN": 525,
+    "par2": 141.90439612005773
+  },
+  "cleanReps": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "load": {
+    "perRep": [
+      {
+        "samples": 13,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 2.48,
+        "maxOther": 136,
+        "maxWin": 39,
+        "reasons": []
+      },
+      {
+        "samples": 14,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 3.48,
+        "maxOther": 82,
+        "maxWin": 38,
+        "reasons": []
+      },
+      {
+        "samples": 13,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 4.71,
+        "maxOther": 125,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 15,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 4.82,
+        "maxOther": 128,
+        "maxWin": 40,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.57,
+        "maxOther": 108,
+        "maxWin": 40,
+        "reasons": []
+      }
+    ],
+    "busyReps": [],
+    "cleanReps": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "contaminated": false
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null
+}

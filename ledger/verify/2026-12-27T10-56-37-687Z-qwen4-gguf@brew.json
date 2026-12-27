@@ -1,0 +1,288 @@
+{
+  "name": "verify-qwen4-gguf",
+  "ts": "2026-12-27T10:56:37.687Z",
+  "goal": null,
+  "modelAlias": "qwen4-gguf",
+  "runtime": "brew",
+  "signature": "--jinja -fa on --mmproj /Users/huangziyu/Models/local-llm-server/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on",
+  "extra": "",
+  "draft": null,
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": null,
+  "loadSec": 3.1,
+  "rssMB": 34602,
+  "rssAfterMB": 50603,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      87.99205241979868,
+      88.04938500094265,
+      88.65969488548295,
+      87.67794755208327,
+      86.36116714238689
+    ],
+    "tg32k": [
+      82.1323490334955,
+      82.50368597349981,
+      81.9643413329459,
+      81.00566467848058,
+      80.05573134677914
+    ],
+    "pp8k": [
+      1377.1294804442668,
+      1466.0500468006671,
+      1456.817639630111,
+      1420.8018595735107,
+      1383.327872915607
+    ],
+    "pp32k": [
+      1423.6321827995187,
+      1466.8804598221197,
+      1447.2252807161533,
+      1411.1334731430118,
+      1381.6899575854918
+    ],
+    "reuseMs": [
+      430.545,
+      433.143,
+      426.864,
+      433.847,
+      434.592
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      122.9826190274542,
+      123.49850854515037,
+      121.46618290832365,
+      118.06460765017192,
+      115.45210523003968
+    ],
+    "load": [
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 3.51,
+        "maxOther": 72,
+        "maxWin": 37,
+        "reasons": []
+      },
+      {
+        "samples": 16,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.06,
+        "maxOther": 119,
+        "maxWin": 38,
+        "reasons": []
+      },
+      {
+        "samples": 16,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.28,
+        "maxOther": 123,
+        "maxWin": 36,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.46,
+        "maxOther": 108,
+        "maxWin": 39,
+        "reasons": []
+      },
+      {
+        "samples": 16,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.33,
+        "maxOther": 125,
+        "maxWin": 38,
+        "reasons": []
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 87.99205241979868,
+    "tg32k": 81.9643413329459,
+    "pp8k": 1420.8018595735107,
+    "pp32k": 1423.6321827995187,
+    "reuseMs": 433.143,
+    "reuseEvalN": 525,
+    "par2": 121.46618290832365
+  },
+  "cleanReps": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "load": {
+    "perRep": [
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 3.51,
+        "maxOther": 72,
+        "maxWin": 37,
+        "reasons": []
+      },
+      {
+        "samples": 16,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.06,
+        "maxOther": 119,
+        "maxWin": 38,
+        "reasons": []
+      },
+      {
+        "samples": 16,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.28,
+        "maxOther": 123,
+        "maxWin": 36,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.46,
+        "maxOther": 108,
+        "maxWin": 39,
+        "reasons": []
+      },
+      {
+        "samples": 16,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 4.33,
+        "maxOther": 125,
+        "maxWin": 38,
+        "reasons": []
+      }
+    ],
+    "busyReps": [],
+    "cleanReps": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "contaminated": false
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null,
+  "verify": {
+    "verdict": "DRIFT",
+    "tol": {
+      "speed": 0.08,
+      "reuse": 0.15,
+      "rss": 0.05,
+      "qualityTasks": 1
+    },
+    "rows": [
+      {
+        "metric": "tg256",
+        "base": 99.54366063028704,
+        "run": 87.99205241979868,
+        "delta": -0.11604564406559181,
+        "ok": false
+      },
+      {
+        "metric": "tg32k",
+        "base": 93.7421077416644,
+        "run": 81.9643413329459,
+        "delta": -0.12564008525577214,
+        "ok": false
+      },
+      {
+        "metric": "pp8k",
+        "base": 1870.996215211373,
+        "run": 1420.8018595735107,
+        "delta": -0.24061745928598915,
+        "ok": false
+      },
+      {
+        "metric": "pp32k",
+        "base": 1704.0545632911244,
+        "run": 1423.6321827995187,
+        "delta": -0.16456185531407644,
+        "ok": false
+      },
+      {
+        "metric": "par2",
+        "base": 141.90439612005773,
+        "run": 121.46618290832365,
+        "delta": -0.14402804825329302,
+        "ok": false
+      }
+    ],
+    "reuse": {
+      "base": 370.555,
+      "run": 433.143,
+      "delta": 0.16890340165427525,
+      "ok": false
+    },
+    "quality": {
+      "base": 28,
+      "run": 28,
+      "n": 30,
+      "ok": true
+    },
+    "memory": {
+      "delta": 0,
+      "ok": true
+    },
+    "reps": {
+      "base": 5,
+      "run": 5,
+      "ok": true
+    }
+  },
+  "baseline": "/Users/huangziyu/proj/local-llm-server/ledger/baseline/qwen4-gguf@brew.json"
+}

@@ -91,7 +91,10 @@ Layers: T0 micro (`llama-bench`, cross-check only) · **T1 synthetic** (tg256, t
 streams) · **T3 quality** (30 exact-answer tasks, a 50-item repetition probe) · T4 canary
 (tg256 ×3 + reuse ×3 against the baseline; regression if tg256 < −5 % or reuse > +50 %).
 
-Fairness: production daemon held (everything unloaded) for the run; deterministic seeded prompts;
+Fairness: **sustained steady state** — the GPU throttles ~15 % after ~2 min of load (measured: 100 -> ~85 tok/s
+from 114 s, recovering after 150 s idle), so the bench pre-heats with 1024-token generations until the decode
+rate plateaus (`isSteady`: ≥ 150 s and the last three within ±3 %) and gate/verify refuse a steady-vs-cold pair;
+production daemon held (everything unloaded) for the run; deterministic seeded prompts;
 temperature 0, thinking off; warm-up (128 tokens + 2K prefill — the first rep after load is ~25 %
 slow); medians of **≥ 3 reps on both sides** (`MIN_REPS`; fewer is `INVALID` — not a verdict,
 never ledgered); two independent runs with `--confirm` for promotion; the whole run happens behind

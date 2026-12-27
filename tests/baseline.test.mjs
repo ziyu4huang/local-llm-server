@@ -10,7 +10,7 @@ import path from 'node:path';
 const LEDGER = fs.mkdtempSync(path.join(os.tmpdir(), 'lls-baseline-'));
 process.env.LLAMA_LEDGER_DIR = LEDGER;
 const B = await import('../bench/bench.mjs');
-const { verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians, otherCpu, parsePs } = B;
+const { gate, verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians, otherCpu, parsePs, isSteady, STEADY } = B;
 
 const MED = { tg256: 82, tg32k: 72, pp8k: 1320, pp32k: 1341, reuseMs: 450, par2: 108, rssMB: 50000 };
 const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
@@ -141,4 +141,25 @@ test('reasoning effort: thinking models get a wire-level effort and a wider answ
   A('off'); assert.equal(shape().reasoningEffort, null); assert.deepEqual(shape().think, { chat_template_kwargs: { enable_thinking: false } });
   for (const l of B.REASONING_EFFORTS) { A(l); assert.equal(shape().reasoningEffort, l); }
   A(null);
+});
+
+test('steady state: the plateau needs minSec of pre-heat AND a stable tail; gate/verify refuse mixed thermal states', () => {
+  const c = (t, tg) => ({ t, tg });
+  assert.equal(isSteady([]), false);
+  // stable from the start but too early: not steady (the GPU throttles only after ~2 min)
+  assert.equal(isSteady([c(10000, 100), c(25000, 100), c(40000, 100)]), false, 'under minSec');
+  // 150 s+ with a stable tail at the throttled plateau
+  assert.equal(isSteady([c(10000, 100), c(25000, 100), c(40000, 99), c(155000, 86), c(170000, 85), c(185000, 86)]), true);
+  // still falling: 100 -> 87 -> 82 is not a plateau
+  assert.equal(isSteady([c(10000, 100), c(25000, 100), c(40000, 99), c(155000, 100), c(170000, 87), c(185000, 82)]), false);
+  // a stricter tolerance is a parameter
+  assert.equal(isSteady([c(155000, 86), c(170000, 85), c(185000, 86)], { ...STEADY, stableRel: 0.005 }), false);
+  // mixed thermal states are INVALID on either side (legacy runs without `steady` count as cold)
+  const base = () => res({ name: 'base' });
+  const steadyRun = (over = {}) => res({ steady: { reached: true, sec: 190, firstTg: 100.4, lastTg: 85.1, curve: [] }, ...over });
+  assert.equal(gate(steadyRun(), base()).verdict, 'INVALID');
+  assert.match(gate(steadyRun(), base()).reason, /mixed thermal states \(candidate steady, baseline cold\)/);
+  assert.equal(gate(res(), steadyRun({ name: 'base' })).verdict, 'INVALID');
+  assert.equal(verifyTolerance(steadyRun(), base()).verdict, 'INVALID');
+  assert.equal(gate(steadyRun(), steadyRun({ name: 'base' })).verdict, 'NEUTRAL', 'both steady: comparable (a verdict, no gain)');
 });

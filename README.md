@@ -112,6 +112,8 @@ held (all models unloaded) for the duration (released in a `finally`); nothing e
 Results: [ledger/runs.tsv](ledger/runs.tsv). Research and verdicts so far: [docs/DETAIL.md](docs/DETAIL.md),
 [docs/research-speedups.md](docs/research-speedups.md), [docs/models/](docs/models/).
 Reps measured under load (sampled every 2 s during the run) are dropped from the median; fewer than 3 clean reps is `INVALID`.
+Everything is measured in the GPU's **sustained steady state** (pre-heat until decode plateaus — the GPU throttles ~15 %
+after ~2 min of load, so a hot candidate vs a cold baseline file is not a comparison); `--no-steady` measures cold on purpose.
 The baseline itself is re-checked with `verify-baseline` (drift in either direction → re-record); the
 daily canary surfaces a silent slowdown as a ⚠️ in the menu bar (48 h) and a `REGRESSION` ledger row.
 

@@ -24,8 +24,12 @@ Speed changes go through a gated benchmark; nothing is promoted on a hunch or a 
    The agent's own report is never the verdict. NEUTRAL and FAIL go to the ledger like PASS does.
    Medians rest on **≥ 3 reps on both sides** (`MIN_REPS`); fewer is `INVALID` — not a verdict,
    never ledgered, never promoted. Repeating a run (`--confirm`) is still required for a promote.
-3. **Never benchmark on a busy machine or a loaded production model.** `bench run` holds the
-   daemon (all models unloaded) for its duration. Check `llama-srvd status` and `ps` for other
+3. **Never benchmark on a busy machine or a loaded production model — and never across thermal
+   states.** The GPU throttles ~15 % after ~2 min of sustained load (100 -> ~85 tok/s, back after
+   ~150 s idle), so every measurement is taken in the **sustained steady state**: the bench pre-heats
+   until the decode rate plateaus and records `steady`; `gate`/`verify` refuse a steady-vs-cold pair;
+   `--no-steady` measures the cold state on purpose (interactive single-shot use). `bench run` holds
+   the daemon (all models unloaded) for its duration. Check `llama-srvd status` and `ps` for other
    GPU/CPU load first (OrbStack, other sessions); single-shot timings drift ±8 % on this desktop.
    Wait for a quiet machine instead of measuring through the noise (`bench/when-quiet.sh <bench
    command>`: three consecutive quiet checks a minute apart, then run). The hold is released in
