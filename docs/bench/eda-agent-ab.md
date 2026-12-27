@@ -38,7 +38,7 @@ eda-cad-builder 的 agent benchmark(SDL5 harness)有 268 題 cvdp_copilot taskpa
 | runtime | Homebrew llama.cpp 1.2.0(b13368)| 同(b13368 可跑 **純文字**;視覺需 ≥ b13468 的 pinned build)|
 | flags | `--jinja -fa on`,`-np 2` | `--jinja -fa on -ngl 999 -ngld 999`,`-np 2` |
 | 思考 | DSH `reasoning: off` → `reasoning_effort: none` → **不思考**(3 token 答 7+5)| 模板只接受 `low / medium / high / xhigh`;**一定思考**,最低 `low`(36 token 答 7+5)| 
-| 解碼速度(實測)| 冷態 ~100 → **持續穩態 ~85 tok/s**(單槽;GPU 持續負載 ~2 分鐘後降頻 ~15 %,K0102)| 冷態 ~20.6 tok/s(穩態見 §5.3)|
+| 解碼速度(穩態)| **85.9 tok/s**(冷態 ~100;持續負載 ~2 分鐘後降頻 ~15 %,K0102)| **15.6 tok/s**(冷態 ~21;同一個降頻)|
 | 工具呼叫 | `--jinja` 解析正常 | `--jinja` 解析正常(`bash {"command":"ls -la"}`)|
 
 註:registry 原本的 `--reasoning-effort high` 在 b13368 **不是合法旗標**(伺服器會拒絕啟動),已移除;思考深度改由請求的 `reasoning_effort` 控制。
@@ -51,16 +51,21 @@ eda-cad-builder 的 agent benchmark(SDL5 harness)有 268 題 cvdp_copilot taskpa
 
 ## 5. 結果(2026-12-27,16:27–17:58;全部 16 次皆正常結束,零死亡、零洩漏)
 
-### 5.0 合成指標(穩態;`ledger/baseline/<alias>@brew.json`)
+### 5.0 合成指標(持續穩態;兩個基線都由獨立的 pre-heat 重測驗證為 CONSISTENT)
 
-| | qwen4-gguf(穩態,5 reps 取 3 乾淨)| Glimmer(穩態)|
-|---|---|---|
-| tg256 / tg32k tok/s | **85.9 / 80.2** | (job 待跑)|
-| pp8k / pp32k tok/s | 1357 / 1370 | |
-| reuse ms | 437 | |
-| par2 tok/s | 117 | |
+| 指標(`bench compare qwen4-gguf@brew glimmer-15-30b@brew`)| qwen4-gguf | Glimmer 1.5 | B vs A |
+|---|---|---|---|
+| tg256 / tg32k tok/s | **85.9 / 80.2** | 15.6 / 14.5 | −82 % |
+| pp8k / pp32k tok/s | **1357 / 1370** | 447 / 428 | −67 % / −69 % |
+| par2 tok/s | **117** | 23.1 | −80 % |
+| reuse ms(prefix 重用)| 437 | **222** | **−49 %** |
+| RSS MB | 34,601 | **29,148** | **−16 %** |
+| 載入秒數 | 2.0 | 2.1 | ≈ |
+| 品質探針(30 題精答)| 28/30 | **30/30** | |
+| 重複探針(50 行)| 0 重複 | 0 重複(22 行)| |
+| pre-heat 曲線(冷 → 穩態)| 100.7 → 82.0(175 s)| 21.5 → 16.4(286 s)| 兩者都降頻;Glimmer −24 % |
 
-量測方法:pre-heat 到 plateau(≥150 s)後量;負載取樣器逐 rep 排除髒 rep;`bench compare` 表見 job 輸出。
+量測方法:pre-heat 到 plateau(≥150 s、末三次 ±3 %)後量;負載取樣器逐 rep 排除髒 rep;verify 重測:qwen4 各項 0.2–2.6 %、Glimmer 各項 < 6 %——都在 ±8 % 內,CONSISTENT。
 
 | 題目 | 梯度 | qwen4-gguf(q1)| Glimmer(g1)| 分歧點 |
 |---|---|---|---|---|
