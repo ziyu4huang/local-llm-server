@@ -46,7 +46,7 @@ step "daemon (launchd)"
 "$here/bin/install.sh"
 
 step "waiting for the control port"
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
   if curl -s -m 2 http://127.0.0.1:${SRVD_CONTROL_PORT:-1237}/health >/dev/null 2>&1; then break; fi; sleep 1
 done
 curl -s -m 3 http://127.0.0.1:${SRVD_CONTROL_PORT:-1237}/health || { echo "daemon did not come up — see ~/Library/Logs/llama-srvd/daemon.log"; exit 1; }
