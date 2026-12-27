@@ -1,71 +1,129 @@
-# llama-server backend
+# llama-srvd — design in detail
 
-The local llama.cpp model (`llamacpp / qwen4-gguf`) as a **managed backend** instead of an ad-hoc
-`nohup llama-server`: supervised, memory-frugal, controllable from DSH and from the macOS menu bar,
-and improved by a gated benchmark loop.
+This is the architecture document: what each piece guarantees, why the boundaries are where
+they are, and what the benchmark loop has measured so far. Operational how-to lives in the
+README; the loop contract for agents in AGENTS.md; the plan in ROADMAP-zh-TW.md.
 
-## Where it appears
-
-- **Sidebar → llama-server backend** (global panel): live state, RAM, generation / prompt speed,
-  last context size, cold-start time, idle policy, flags; buttons *Load now*, *Stop & release
-  memory*, *Keep loaded*, *Wake automatically on a request*, *Reload config & restart*, and the
-  idle-timeout selector. Tabs: *Daemon events* and the **Tuning ledger** (every benchmark candidate
-  with its verdict).
-- **Sidebar foot status pill** (`sidebar.footer.action`): `● 35G · 82t/s` while loaded, `⏳` while
-  loading, `💤` when unloaded (auto-wake armed), `⏸` when stopped by hand.
-- **macOS menu bar → 🧠 llama-bar** (`~/Applications/llama-bar.app`, login item): the same status
-  and the same controls, independent of the DSH window.
-- **Agent tool `llama_server`** — `action: status | start | stop | wake | pin | config | reload |
-  ledger | events`. `/llama-server` prints the status summary in the conversation.
-
-## How the server is run (`lib/srvd.mjs`, launchd agent `com.dsh.llama-srvd`)
+## 1. Process model
 
 ```
-DSH route ──► 127.0.0.1:1235 (transparent TCP proxy, SSE-safe) ──► 127.0.0.1:1236 llama-server
-menu bar / DSH plugin / curl ──► 127.0.0.1:1237 control API (GET /status, POST /start /stop /config /reload)
+launchd gui/<uid>/local.llama-srvd   KeepAlive, RunAtLoad        node srvd/srvd.mjs
+├── public server   127.0.0.1:1235   srvd/router.mjs   HTTP reverse proxy + model routing
+├── control server  127.0.0.1:1237   srvd/srvd.mjs     status / lifecycle / config / flags
+└── workers (one per registry model) child llama-server on 127.0.0.1:<assigned port>
 ```
 
-- **On-demand cold start**: the first connection after an unload is held open while the model
-  loads (~3 s with the GGUF in page cache), then piped through — the client never sees a refusal.
-- **Idle memory release**: no request for `IDLE_MIN` (30 by default; `IDLE_MIN_PRESSURED` = 5 when
-  system free memory is low), nothing in flight, not pinned → llama-server is stopped and its
-  tens of GB return to the system.
-- **Manual stop is honoured**: *Stop* sets `hold`; requests then receive a 503 instead of waking the
-  model, until *Load* / `/start`.
-- **Tuning loop**: `EXTRA_FLAGS` in `~/.config/llama-srvd/server.conf` is the single place a
-  promoted flag set lands; `POST /reload` re-reads it and restarts the server.
+* **Why HTTP and not the old raw TCP pipe?** Routing needs the `model` field of the JSON body.
+  The router buffers POST bodies (limit `BODY_LIMIT_MB`), extracts `model`, then pipes the request
+  and the response — SSE streams pass through chunk by chunk (tested: three chunks arriving
+  over ≥ 80 ms arrive as three reads). Requests that carry no model (GET `/props`, `/slots`,
+  non-JSON bodies) go to the `?model=` alias or the registry default.
+* **Why one process per model?** llama-server serves exactly one model; isolation gives each
+  model its own flags, drafter, runtime binary, KV cache and log; a crash is one worker.
+* **Ports** are assigned deterministically from `UPSTREAM_PORT` in registry order, skipping the
+  public and control ports. Logs: `~/Library/Logs/llama-srvd/{daemon,server-<alias>}.log`.
 
-Install / upgrade: `bin/install.sh` (daemon, login item), `bin/build-bar.sh` (menu bar app).
-CLI: `bin/llama-srvd status|start|stop|wake|pin on|off|reload|events|log|flags "<flags>"`.
+## 2. Registry (`srvd/registry.mjs`, `srvd/toml.mjs`)
 
-## The gated self-improvement loop (`bench/bench.mjs`)
+A dependency-free TOML-subset parser (tables, dotted headers, strings, ints, floats, bools,
+arrays, inline tables; multi-line strings / dates / arrays-of-tables are hard errors with
+file:line). `loadRegistry()` validates every block: a bad entry is **kept** with `.invalid`
+reasons — `/v1/models` hides it, a request for it gets `500 model_invalid` quoting the reason,
+`llama-srvd doctor` lists it — so a typo is visible instead of silently removing a model.
 
-`run <name> --flags "<flags>" --goal <metric>` holds the production daemon (GPU/RAM exclusive),
-starts an isolated llama-server with the candidate flags, and measures with deterministic prompts,
-temperature 0, thinking off, a warm-up and per-metric repetitions (medians): short-context decode
-`tg256`, decode at ~32K depth `tg32k`, prefill at 8K and 32K (`pp8k`, `pp32k`), cache-reuse latency
-(`reuseMs`, tokens re-evaluated on a shared prefix), two-stream aggregate `par2`, a 30-task
-exact-answer **quality probe**, a **repetition probe**, and RSS.
+Schema (all keys in `config/registry.toml`): `name path mmproj sha256 runtime ctx parallel flags
+class idle_min min_free_gb draft{type,path,n_max,p_min} enabled meta{…} aliases`.
 
-`gate` compares against the ledgered baseline (`_builds/llama-tuning/runs/BASELINE.json`): the goal
-metric must gain ≥ 5 %, no speed metric may regress > 2 %, reuse may not worsen > 10 %, quality may
-not drop, repetition may not get worse. `promote` refuses anything but PASS, writes `EXTRA_FLAGS`,
-reloads the daemon, appends the ledger row and advances the baseline. Every candidate — promoted or
-not — is a ledger row, so a later "obvious" idea that already failed cannot quietly return.
+Runtimes: `kind = "brew"` resolves `$SRVD_LLAMA_SERVER_BIN || /opt/homebrew/bin/llama-server`;
+`kind = "path"` is an explicit binary (the pinned source build). `min_build` is enforced by
+running `--version` once per binary (cached): a model that needs a newer llama.cpp fails loudly
+(`requires >= 13468`) instead of loading with collapsed acceptance or a broken template.
 
-## Results so far (M5 Max 128 GB, Qwen4-35B-A3B Q4_K_M, llama.cpp 1.2.0)
+Integrity: `sha256` is verified with a streaming hash before the first load of a session (cached
+by path+size+mtime); mismatch → `model_checksum_mismatch`, no load.
+
+Editing: `setModelFlagsText()` rewrites `flags = [...]` inside the named `[models.<alias>]` block
+only (or inserts it under the header). The daemon is the single writer of production flags.
+
+Legacy: without a registry file the daemon synthesises a one-model registry from the old
+`MODEL/MMPROJ/ALIAS/CTX/PARALLEL/EXTRA_FLAGS` keys, so a pre-registry install keeps serving.
+
+## 3. Lifecycle and guarantees (`srvd/srvd.mjs`)
+
+| Guarantee | Mechanism |
+|---|---|
+| background life | launchd `KeepAlive`; `SIGTERM` stops every worker before exit (tested) |
+| on-demand cold start | `ensureLoaded()`; the router holds the request while the worker loads; `coldStartSec` recorded (3 s warm page cache, ~6 s cold, `COLD_START_TIMEOUT_SEC` cap) |
+| idle RAM release | per worker: `idle_min = -1` → `IDLE_MIN` (30) or `IDLE_MIN_PRESSURED` (5) when free memory < `MEM_FREE_PRESSURED_PCT` (25 %, sampled with `memory_pressure -Q`); `idle_min = 0` → never (sidecars); skipped while `inFlight > 0` or pinned |
+| residency | `MAX_RESIDENT_PRIMARY` (1): loading a primary evicts the least-recently-active **idle** primary; if all are busy, wait up to `EVICT_WAIT_SEC` then `409 server_busy` naming them. Sidecars (`class = "sidecar"`) are exempt |
+| manual stop | `POST /stop` → `hold = true`, all workers stopped; the router answers `503 server_stopped` without waking anything; `POST /start` clears it |
+| preflight | file exists → runtime `min_build` → sha256 → `min_free_gb` (free = memFreePct × total) → residency; each failure is a typed error with an HTTP status (500/429/409) |
+| reload | `POST /reload` re-reads both files, rebuilds workers (keeping running children), restarts the models that were loaded, **awaits** them, then answers with the new status |
+| flags | `POST /flags {model, flags}` backs up the registry, rewrites the block, reloads — the path `bench promote` takes |
+
+Daemon state = `ready` if any worker is ready, else `loading`, `stopping`, `unloaded`. `/status`
+keeps the pre-registry top-level shape (state, pid, rssMB, tg, pp, …) describing the **active**
+worker (last used loaded model, else default) so the menu bar and older clients keep working,
+and adds `workers{alias: …}`, `models[]`, `runtimes{}`, `registryWarnings[]`, `schemaVersion: 1`.
+
+## 4. Control surfaces
+
+* **Control API** (`:1237`, [openapi.yaml](openapi.yaml)): `GET /status[?model=] /models /events /health`,
+  `POST /start /stop /wake /load /unload /pin /reload /flags /config`.
+* **Public port extras** (`:1235`): `GET /health` (daemon + per-model state, never wakes) and
+  `GET /v1/models` synthesised from the registry with `x_state`, `x_class`, `x_ctx`, `x_name`.
+* **CLI** `bin/llama-srvd` (node): the same calls, human tables, `--json`, plus `doctor` (node,
+  daemon, launchd agent, config files, every model file/mmproj/draft, every runtime's version and
+  min_build, CLI symlink) and `runtime` (resolved binaries + versions).
+* **MCP** `bin/mcp-server.mjs`: JSON-RPC 2.0 over stdio, 13 tools, annotations
+  (`readOnlyHint` / `destructiveHint`). `llama_bench` runs `bench.mjs` as a child process — its
+  description states the bench window rule.
+* **DSH plugin** `plugin/`: `llama_server` tool, `/llama-server` command, Fetch routes
+  `/api/llama-server.status` (status+events+ledger) and `/api/llama-server.control`; browser half
+  = panel (status cards for the active model, a **Models** tab with per-row Load/Unload, events,
+  ledger), sidebar entry, footer pill.
+* **Menu bar** `bar/main.swift`: unchanged contract (top-level status fields).
+
+## 5. The gated loop (`bench/bench.mjs`)
+
+Layers: T0 micro (`llama-bench`, cross-check only) · **T1 synthetic** (tg256, tg32k = decode at
+~32K depth, pp8k, pp32k, reuseMs = prompt-eval time of a cached prefix, par2 = two parallel
+streams) · **T3 quality** (30 exact-answer tasks, a 50-item repetition probe) · T4 canary
+(tg256 ×3 + reuse ×3 against the baseline; regression if tg256 < −5 % or reuse > +50 %).
+
+Fairness: production daemon held (everything unloaded) for the run; deterministic seeded prompts;
+temperature 0, thinking off; warm-up (128 tokens + 2K prefill — the first rep after load is ~25 %
+slow); medians of `--reps`; two independent runs with `--confirm` for promotion.
+
+Verdict (`gate()`, pure, unit-tested): PASS = goal ≥ +5 % **and** all guards (other speed metrics
+≥ −2 %, reuse ≤ +10 %, quality ≥ baseline − tol, repetition dup ≤ baseline + 1); FAIL = a guard
+violated; NEUTRAL = nothing violated, goal not reached. `promote` refuses anything but PASS and
+refuses candidates that used `--extra` (those change structure — drafter/mmproj — and belong in
+the registry after the same evidence).
+
+Ledger: `ledger/runs.tsv` (one row per candidate incl. NEUTRAL/FAIL so noise cannot bury or
+promote an idea twice), `ledger/runs/*.json` (raw), `ledger/baseline/<alias>@<runtime>.json`,
+`ledger/canary.tsv`.
+
+### Results so far (M5 Max 128 GB, Qwen4-35B-A3B Q4_K_M, llama.cpp 1.2.0 b13368)
 
 | candidate | verdict | evidence |
 |---|---|---|
-| `-fa on` (flash attention) | **promoted** | tg256 +16.5 %, pp +4 %, all guards green; llama-bench: +13 % decode at 262K depth |
-| MTP speculative decoding (model's own head, depth 2–4, ± ngram) | refused | draft acceptance 20–40 %, mean accepted length 1.8 → decode −15 % to −20 % |
-| `-b 2048 -ub 1024` | refused | pp32k +1 %, cache-reuse +91 % (re-evaluates 1037 instead of 525 tokens) |
-| `--kv-unified --cache-ram 32768` | neutral | no metric moved; the same-slot reuse path does not exercise idle-slot swapping |
-| drop `--mmproj` | refused | RSS identical (mmproj is lazily resident); keeps image input |
-| KV cache q8_0 | refused | decode at depth 51 ± 7 vs 57 ± 1 t/s; only saves ~6 GB that idle-unload already frees |
+| `-fa on` | **PROMOTED** | tg256 70.4 → 82.1 (+16.5 %), pp +4 %, guards green; llama-bench +13 % at 262K depth |
+| MTP `--spec-type draft-mtp` (depth 2/3/4, +ngram-mod) | FAIL | draft acceptance 20–40 %, mean len 1.8 → decode −15…20 % |
+| `-b 2048 -ub 1024` | FAIL | pp32k +1 %, reuse +91 % (re-evaluates 1037 vs 525 tokens) |
+| `--kv-unified --cache-ram 32768` | NEUTRAL* | nothing moved (*ledgered as FAIL by the old gate — fixed, see lessons L003) |
+| drop `--mmproj` | FAIL | RSS identical (34,604 MB; lazily resident) |
+| KV q8_0 | FAIL | 51 ± 7 vs 57 ± 1 t/s at depth |
 
-Facts the loop established: decode speed falls with **real context depth** (77.6 → 67.7 → 50.2 t/s
-at 0 / 64K / 262K, `llama-bench -d`), the Homebrew bottle already carries LTO/Accelerate and the
-Metal 4 tensor path (a local M5 build is expected at ≈ 0 %), and single-shot timings on this
-desktop drift ±8 % while OrbStack / other sessions run — which is why the gate uses medians,
-guards and the in-process `llama-bench` cross-check.
+Facts that shape the next round: decode falls with real KV depth (77.6 / 67.7 / 50.2 t/s at
+0 / 64K / 262K) — agent sessions at 50–100K context decode ~60 t/s; single-shot timings drift
+±8 % while OrbStack / other sessions run; Homebrew bottle ≈ local build for GPU-bound inference
+(LTO/Accelerate/Metal 4 already in). Next candidates and why: [ROADMAP-zh-TW.md §2](ROADMAP-zh-TW.md).
+
+## 6. What is deliberately not here
+
+* No multi-tenant auth, TLS or remote bind — everything listens on 127.0.0.1.
+* No KV-cache parking across sessions (WarmCtx-style) yet; `PARALLEL` slots per model only.
+* No quality benchmark beyond the 30-task probe; a real agent-task set (tool-call JSON validity,
+  code edits judged by tests) is planned in the roadmap §5.1 T3.

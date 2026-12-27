@@ -1,0 +1,86 @@
+{
+  "name": "ub1024",
+  "ts": "2026-12-27T03:49:15.159Z",
+  "goal": "pp32k",
+  "signature": "--jinja -fa on -b 2048 -ub 1024 --mmproj /Users/huangziyu/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on -b 2048 -ub 1024",
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "loadSec": 3,
+  "rssMB": 34604,
+  "rssAfterMB": 50009,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": "3",
+  "raw": {
+    "tg256": [
+      78.14908639121003,
+      77.41874371541962,
+      83.95515017107097
+    ],
+    "tg32k": [
+      72.40547748856916,
+      77.53208384045904,
+      76.36925583401216
+    ],
+    "pp8k": [
+      1253.3378787337228,
+      1361.9711692392896,
+      1421.3984783514468
+    ],
+    "pp32k": [
+      1241.453149950175,
+      1366.4742974624837,
+      1354.7132714448187
+    ],
+    "reuseMs": [
+      897.647,
+      847.845,
+      870.421
+    ],
+    "reuseEvalN": [
+      1037,
+      1037,
+      1037
+    ],
+    "par2": [
+      104.52640490685403,
+      114.00653293387788,
+      111.0865224093926
+    ]
+  },
+  "medians": {
+    "tg256": 78.14908639121003,
+    "tg32k": 76.36925583401216,
+    "pp8k": 1361.9711692392896,
+    "pp32k": 1354.7132714448187,
+    "reuseMs": 870.421,
+    "reuseEvalN": 1037,
+    "par2": 111.0865224093926,
+    "rssMB": 50009
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  }
+}

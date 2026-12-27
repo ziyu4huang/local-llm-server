@@ -1,0 +1,7 @@
+ts	name	model	runtime	goal	verdict	promoted	tg256	pp8k	pp32k	reuse_ms	par2	quality	rss_mb	load_s	np	mmproj	flags	note
+2026-12-27T03:41:31.013Z	fa-on	qwen4-gguf	brew	tg256	PASS	yes	82.1	1329.1	1341.3	456.0	106.1	28/30	49984	3	2	yes	--jinja -fa on	promoted; reload -> ready in 3s (backup server.conf.bak.2026-12-27T03-41-56-257Z)
+2026-12-27T03:44:25.488Z	kv-unified	qwen4-gguf	brew	reuse	FAIL	no	80.8	1348.0	1351.5	447.2	112.3	28/30	50559	3	2	yes	--jinja -fa on --kv-unified --cache-ram 32768	
+2026-12-27T03:46:50.344Z	no-mmproj	qwen4-gguf	brew	rss	FAIL	no	79.6	1305.4	1300.6	460.1	105.6	28/30	49978	3	2	yes	--jinja -fa on	
+2026-12-27T03:49:15.159Z	ub1024	qwen4-gguf	brew	pp32k	FAIL	no	78.1	1362.0	1354.7	870.4	111.1	28/30	50009	3	2	yes	--jinja -fa on -b 2048 -ub 1024	
+2026-12-27T03:10:48.856Z	mtp	qwen4-gguf	brew	tg256	FAIL	no	72.6	1199.5	1177.1	507.1	108.4	28/30	50666	3	2	yes	--jinja -fa on --spec-type draft-mtp --spec-draft-n-max 3	
+2026-12-27T03:09:03.881Z	fa-batch	qwen4-gguf	brew	tg256	FAIL	no	70.8	1282.1	1219.0	939.9	106.7	28/30	47814	3	2	yes	--jinja -fa on -b 2048 -ub 1024

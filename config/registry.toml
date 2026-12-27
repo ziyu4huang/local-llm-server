@@ -1,0 +1,80 @@
+# Model registry for the local llm server — copied to ~/.config/llama-srvd/registry.toml by
+# bin/install.sh if absent. One [models.<alias>] block per servable model; adding a model is
+# adding a block (nothing else changes: ports are assigned, requests route by "model",
+# /v1/models lists it, the daemon wakes it on demand). Schema and all keys: srvd/registry.mjs.
+#
+# Paths accept ~ and $HOME. Weights live outside the repo (~/Models/local-llm-server by default)
+# and are never committed; sha256 is verified before the first load of a session when present.
+
+default = "qwen4-gguf"
+
+# ---------- runtimes: which llama-server binaries models may run on ----------
+# kind = "brew"  -> $SRVD_LLAMA_SERVER_BIN or /opt/homebrew/bin/llama-server
+# kind = "path"  -> an explicit binary (e.g. a pinned source build; see bin/llama-runtime)
+# min_build     -> refuse a binary whose `--version` build number is lower (protects models whose
+#                  support landed after the last Homebrew release)
+
+[runtimes.brew]
+kind = "brew"
+min_build = 0
+
+[runtimes.pinned]
+kind = "path"
+path = "~/.local/opt/local-llm-server/llama.cpp/current/bin/llama-server"
+min_build = 13468
+
+# ---------- models ----------
+
+[models.qwen4-gguf]
+name = "Qwen4-35B-A3B Q4_K_M"
+path = "~/Models/local-llm-server/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf"
+mmproj = "~/Models/local-llm-server/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf"
+sha256 = "f471cd0986419792f35f7f8459f710490375c91eec7960a3a72bbde8fd50b88b"
+runtime = "brew"
+ctx = 524288
+parallel = 2
+# Promoted flag set (ledger/runs.tsv: candidate "fa-on", +16.5% tg256, all guards green).
+# Change only through `llama-srvd flags qwen4-gguf "<flags>"` (bench promote) — never by hand
+# on a production model.
+flags = ["--jinja", "-fa", "on"]
+class = "primary"
+idle_min = -1
+min_free_gb = 40
+meta = { license = "apache-2.0", family = "qwen4", params = "35B-A3B", source = "https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF", context = "262144 (model 1M)" }
+
+# Muse Glimmer 1.5 30B (Meta Superintelligence Labs, 2026-12-18, Apache 2.0): 30B dense
+# multimodal, agentic/coding focus (DeepSWE 74.1 vs Qwen4-35B-A3B 63.0; Terminal-Bench 4.1
+# 34.9 vs 21.2 per Meta). Needs llama.cpp >= b13468 for vision (b13728+ recommended; Homebrew
+# 1.2.0 / b13368 runs text only) -> runtime "pinned". Weights not downloaded yet; the DFlash-2
+# drafter is left off because of an open Metal bug (#35393: corrupted tool-call args).
+# Research: docs/models/muse-glimmer-1.5-30b.md
+[models.glimmer-15-30b]
+enabled = false
+name = "Muse Glimmer 1.5 30B SB-Q6_K_XL"
+path = "~/Models/local-llm-server/glimmer-1.5-30b/Muse-Glimmer-1.5-30B-SB-Q6_K_XL.gguf"
+mmproj = "~/Models/local-llm-server/glimmer-1.5-30b/mmproj-BF16.gguf"
+sha256 = ""
+runtime = "pinned"
+ctx = 262144
+parallel = 1
+flags = ["-fa", "on", "--jinja", "-ngl", "999", "-ngld", "999", "--reasoning-effort", "high"]
+class = "primary"
+idle_min = -1
+min_free_gb = 40
+meta = { license = "apache-2.0", family = "muse-glimmer", params = "30B dense", source = "https://huggingface.co/superbolt-labs/Muse-Glimmer-1.5-30B-GGUF", context = "1M native" }
+
+# Embedding sidecar candidate (bge-m3, already on disk). Sidecars are never evicted by the
+# primary cap and with idle_min = 0 never idle-unloaded; they load on their first request
+# (or at daemon start with PRELOAD=sidecars). Disabled until a client needs /v1/embeddings.
+[models.bge-m3]
+enabled = false
+name = "bge-m3 embeddings Q8_0"
+path = "~/Models/local-llm-server/bge-m3/bge-m3-Q8_0.gguf"
+runtime = "brew"
+ctx = 8192
+parallel = 1
+flags = ["--embedding", "--pooling", "cls"]
+class = "sidecar"
+idle_min = 0
+min_free_gb = 2
+meta = { license = "mit", family = "bge", params = "568M", task = "embedding" }

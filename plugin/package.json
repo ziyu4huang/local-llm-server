@@ -1,0 +1,39 @@
+{
+  "name": "@local/llama-server",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "The local llm server (repo local-llm-server) as a DSH plugin: the llama_server agent tool, the /llama-server command, authenticated Fetch routes and a sidebar page with the model registry (per-model load/unload, live state, RAM, tok/s), idle policy controls, daemon events and the tuning ledger. The server itself is the launchd agent local.llama-srvd started by bin/install.sh in the repo; requests route to llama.cpp by the model field.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

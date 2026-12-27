@@ -5,7 +5,7 @@
 #   bin/build-bar.sh --remove   stop and uninstall the login item
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-label="com.dsh.llama-bar"
+label="local.llama-bar"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/llama-srvd"
 app_dir="$HOME/Applications"
@@ -19,7 +19,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 target="${LLAMA_BAR_TARGET:-arm64-apple-macosx15.0}"
 version="$(python3 -c 'import json;print(json.load(open("'"$here"'/package.json"))["version"])' 2>/dev/null || echo 0.1.0)"
 
-bundle="$here/../../_builds/llama-bar/llama-bar.app"
+bundle="$here/_builds/llama-bar/llama-bar.app"   # gitignored scratch inside the repo
 rm -rf "$bundle"; mkdir -p "$bundle/Contents/MacOS"
 "$swiftc" -O -sdk "$sdk" -target "$target" -framework AppKit "$here/bar/main.swift" -o "$bundle/Contents/MacOS/llama-bar"
 cat > "$bundle/Contents/Info.plist" <<EOF
@@ -38,9 +38,9 @@ cat > "$bundle/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF
-if [ -f "$here/icon.svg" ] && command -v rsvg-convert >/dev/null 2>&1; then   # optional icon
+if [ -f "$here/plugin/icon.svg" ] && command -v rsvg-convert >/dev/null 2>&1; then   # optional icon (the DSH plugin's icon)
   mkdir -p "$bundle/Contents/Resources"
-  rsvg-convert -w 512 -h 512 "$here/icon.svg" -o "$bundle/Contents/Resources/icon.png" \
+  rsvg-convert -w 512 -h 512 "$here/plugin/icon.svg" -o "$bundle/Contents/Resources/icon.png" \
     && { mkdir -p "$bundle/Contents/Resources/icon.iconset"; for s in 16 32 128 256 512; do sips -z $s $s "$bundle/Contents/Resources/icon.png" --out "$bundle/Contents/Resources/icon.iconset/icon_${s}x${s}.png" >/dev/null; done; iconutil -c icns "$bundle/Contents/Resources/icon.iconset" -o "$bundle/Contents/Resources/icon.icns" 2>/dev/null; }
 fi
 plutil -lint "$bundle/Contents/Info.plist" >/dev/null
@@ -48,6 +48,9 @@ echo "built $bundle/Contents/MacOS/llama-bar ($(stat -f '%z bytes' "$bundle/Cont
 [ "${1:-}" = "--build" ] && exit 0
 
 mkdir -p "$app_dir" "$log_dir" "$(dirname "$plist")"
+if [ -f "$HOME/Library/LaunchAgents/com.dsh.llama-bar.plist" ]; then   # label before this became its own repo
+  launchctl bootout "gui/$(id -u)/com.dsh.llama-bar" 2>/dev/null || true; rm -f "$HOME/Library/LaunchAgents/com.dsh.llama-bar.plist"; echo "migrated launchd label com.dsh.llama-bar -> $label"
+fi
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true   # stop first: a running binary cannot be overwritten
 sleep 1
 rm -rf "$app_dir/llama-bar.app"; cp -R "$bundle" "$app_dir/llama-bar.app"

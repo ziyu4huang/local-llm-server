@@ -12,26 +12,28 @@ window.__ModuleLoader__.load({
 
     const STRINGS = {
       en: {
-        title: 'llama-server backend', subtitle: 'Local llama.cpp route (llamacpp / qwen4-gguf), supervised by llama-srvd',
+        title: 'Local LLM Server', subtitle: 'llama.cpp models behind llama-srvd: requests route by model, load on demand, release RAM when idle',
         load: 'Load now', stop: 'Stop & release memory', keepLoaded: 'Keep loaded (never idle-unload)', wakeAuto: 'Wake automatically on a request',
         reload: 'Reload config & restart', idleTimeout: 'Idle timeout', events: 'Daemon events', ledger: 'Tuning ledger',
         ready: 'ready', loading: 'loading', stopping: 'stopping', unloaded: 'RAM released', held: 'stopped by you',
-        unreachable: 'llama-srvd is not reachable. Install the launchd agent: dsh-plugins/llama-server/bin/install.sh',
+        unreachable: 'llama-srvd is not reachable. Install the launchd agent: local-llm-server/bin/install.sh',
         idle: 'idle', memFree: 'mem free', inFlight: 'in-flight', coldStart: 'cold start', flags: 'flags', up: 'up',
         gen: 'gen', prompt: 'prompt', lastCtx: 'last ctx', unloadedCount: 'unloaded',
         hint: 'The model loads on the first request (~3 s warm) and is unloaded after the idle timeout unless pinned. A manual stop holds it unloaded (requests get a 503) until you load it again.',
         never: 'never', minutes: 'min', hours: 'h', emptyLedger: 'No benchmark candidates recorded yet.',
+        models: 'Models', loadModel: 'Load', unloadModel: 'Unload', disabled: 'disabled', invalid: 'invalid',
       },
       zh: {
-        title: 'llama-server 後端', subtitle: '本機 llama.cpp 路由(llamacpp / qwen4-gguf),由 llama-srvd 看管',
+        title: '本地 LLM 伺服器', subtitle: 'llama-srvd 看管的 llama.cpp 模型:依請求的 model 路由、按需載入、閒置釋放記憶體',
         load: '立即載入', stop: '停止並釋放記憶體', keepLoaded: '保持載入(不閒置卸載)', wakeAuto: '請求進來時自動喚醒',
         reload: '重讀設定並重啟', idleTimeout: '閒置逾時', events: '守護程式事件', ledger: '調校帳本',
         ready: '就緒', loading: '載入中', stopping: '停止中', unloaded: '記憶體已釋放', held: '已手動停止',
-        unreachable: '連不到 llama-srvd。請安裝 launchd agent:dsh-plugins/llama-server/bin/install.sh',
+        unreachable: '連不到 llama-srvd。請安裝 launchd agent:local-llm-server/bin/install.sh',
         idle: '閒置', memFree: '可用記憶體', inFlight: '進行中', coldStart: '冷啟動', flags: '旗標', up: '運行',
         gen: '生成', prompt: '提示', lastCtx: '最近上下文', unloadedCount: '卸載次數',
         hint: '模型在第一個請求時載入(暖啟約 3 秒),閒置逾時後卸載,除非釘選。手動停止會保持卸載(請求回 503),直到再次載入。',
         never: '永不', minutes: '分', hours: '小時', emptyLedger: '尚無基準測試候選記錄。',
+        models: '模型', loadModel: '載入', unloadModel: '卸載', disabled: '已停用', invalid: '設定錯誤',
       },
     }
 
@@ -145,10 +147,36 @@ window.__ModuleLoader__.load({
                 s.loadError ? kv('⚠️', s.loadError) : null)),
             h('div', { style: { color: TEXT.secondary, margin: '10px 0' } }, t('hint')),
             h('div', { style: { display: 'flex', gap: 14, borderBottom: BORDER.subtle, marginBottom: 10 } },
-              ['status', 'events', 'ledger'].map(k => h('div', { key: k, role: 'tab', 'aria-selected': tab === k, onClick: () => setTab(k), style: { padding: '6px 2px', cursor: 'pointer', borderBottom: tab === k ? `2px solid ${COLOR.brand}` : '2px solid transparent', color: tab === k ? TEXT.primary : TEXT.secondary } }, t(k)))),
+              ['status', 'models', 'events', 'ledger'].map(k => h('div', { key: k, role: 'tab', 'aria-selected': tab === k, onClick: () => setTab(k), style: { padding: '6px 2px', cursor: 'pointer', borderBottom: tab === k ? `2px solid ${COLOR.brand}` : '2px solid transparent', color: tab === k ? TEXT.primary : TEXT.secondary } }, t(k)))),
             tab === 'events' ? h('pre', { style: { margin: 0, padding: 10, background: BG.layer2, borderRadius: 8, fontSize: '12px', fontFamily: FONT.mono, whiteSpace: 'pre-wrap' } }, (st.snap.events ?? []).join('\n') || '—') : null,
+            tab === 'models' ? h(ModelsTable, { s, t }) : null,
             tab === 'ledger' ? h(LedgerTable, { ledger, t }) : null))
       }
+    }
+
+    function ModelsTable({ s, t }) {
+      const rows = Object.values(s?.workers ?? {})
+      if (!rows.length) return h('div', { style: { color: TEXT.secondary } }, '(registry empty)')
+      const cell = (extra = {}) => ({ padding: '4px 8px', borderBottom: BORDER.subtle, color: TEXT.primary, textAlign: 'left', ...extra })
+      const stColor = st => st === 'ready' ? COLOR.ok : st === 'loading' ? COLOR.warn : COLOR.idle
+      return h('table', { style: { borderCollapse: 'collapse', width: '100%', fontSize: '12px', fontFamily: FONT.mono } },
+        h('thead', null, h('tr', null, ['alias', 'name', 'state', 'RAM', 'gen / prompt', 'class', 'runtime', 'ctx', 'flags', ''].map(c => h('th', { key: c, style: cell({ color: TEXT.secondary }) }, c)))),
+        h('tbody', null, rows.flatMap(w => [
+          h('tr', { key: w.alias, style: { opacity: w.model?.enabled === false ? 0.55 : 1 } },
+            h('td', cell({ fontWeight: 600 }), `${s.default === w.alias ? '★ ' : ''}${w.alias}`),
+            h('td', cell(), w.model?.name ?? '—'),
+            h('td', cell({ color: stColor(w.state) }), `${w.state}${w.model?.enabled === false ? ` (${t('disabled')})` : w.model?.invalid?.length ? ` (${t('invalid')})` : ''}`),
+            h('td', cell(), w.state === 'ready' ? `${(w.rssMB / 1024).toFixed(1)} GB` : '—'),
+            h('td', cell(), w.tg ? `${Math.round(w.tg)} / ${Math.round(w.pp ?? 0)} tok/s` : '—'),
+            h('td', cell(), w.model?.class ?? 'primary'),
+            h('td', cell(), w.model?.runtime ?? '—'),
+            h('td', cell(), w.model?.ctx ?? '—'),
+            h('td', cell({ color: TEXT.secondary }), (w.model?.flags ?? []).join(' ') || '—'),
+            h('td', cell(), w.state === 'ready'
+              ? h(Button, { onClick: () => control('unload', { model: w.alias }) }, t('unloadModel'))
+              : h(Button, { primary: true, disabled: w.model?.enabled === false || !!w.model?.invalid?.length, onClick: () => control('load', { model: w.alias }) }, t('loadModel')))),
+          w.loadError ? h('tr', { key: `${w.alias}-err` }, h('td', { colSpan: 10, style: { color: COLOR.err, fontSize: '11px', padding: '2px 8px 6px' } }, `⚠️ ${w.loadError}`)) : null,
+        ])))
     }
 
     const LEDGER_COLS = ['ts', 'name', 'goal', 'verdict', 'promoted', 'tg256', 'tg32k', 'pp32k', 'reuse_ms', 'par2', 'quality', 'rss_mb', 'flags']

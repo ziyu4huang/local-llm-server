@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "本地 LLM 伺服器",
+    "description": "把本機 LLM 伺服器變成受看管的 DSH 後端:launchd 監管的 llama.cpp 模型群 + 模型註冊表 — 依請求的 model 路由、按需載入、閒置釋放記憶體 — 可從 DSH 側欄(逐模型載入 / 卸載、即時 RAM 與 tok/s、閒置政策、重讀)、llama_server agent 工具、MCP 伺服器與 macOS 選單列 app 控制。內建閘門基準迴圈:只有在速度、快取重用、品質與重複性都不退步且優於帳本基線時,才晉升變更。",
+    "detail": "https://github.com/ziyu4huang/local-llm-server#readme"
+  }
+}

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Manage the llama.cpp build that models with runtime = "pinned" run on.
+#
+#   bin/llama-runtime show                 the pin (runtime/llama.cpp.pin) and what `current` points at
+#   bin/llama-runtime install [--sha S]    clone + build llama-server / llama-bench / llama-cli /
+#                                          llama-quantize / llama-gguf with Metal from commit S
+#                                          (default: the pin) into
+#                                          ~/.local/opt/local-llm-server/llama.cpp/<sha>/ and repoint `current`
+#   bin/llama-runtime doctor               is `current` runnable and >= the pin's build?
+#
+# Why: Homebrew ships the last *release* (1.2.0 = b13368, 2026-12-16). Fixes that land on master
+# afterwards — e.g. the Qwen4 DFlash2 tap (#33695, same day) or Glimmer 1.5 vision (#35153,
+# first release b13468) — never reach the bottle. A pinned source build is the only way to run
+# them, and treating "upgrade the runtime" as a gated bench candidate is the only way to trust it.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+pin_file="$here/runtime/llama.cpp.pin"
+prefix="$HOME/.local/opt/local-llm-server/llama.cpp"
+repo="${LLAMA_CPP_REPO:-https://github.com/ggml-org/llama.cpp}"
+sha_of() { sed -n 's/^sha=//p' "$1" | head -1; }
+flags_of() { sed -n 's/^flags=//p' "$1" | head -1; }
+
+case "${1:-show}" in
+  show)
+    echo "pin:    $(sha_of "$pin_file")  flags: $(flags_of "$pin_file")"
+    if [ -L "$prefix/current" ]; then
+      echo "current: $(readlink "$prefix/current")"
+      "$prefix/current/bin/llama-server" --version 2>/dev/null | head -1 | sed 's/^/        /' || echo "        (current is not runnable)"
+    else echo "current: not installed (bin/llama-runtime install)"; fi ;;
+  doctor)
+    [ -x "$prefix/current/bin/llama-server" ] || { echo "FAIL pinned runtime not installed"; exit 1; }
+    "$prefix/current/bin/llama-server" --version ;;
+  install)
+    shift || true; sha=""; [ "${1:-}" = "--sha" ] && sha="$2"
+    [ -n "$sha" ] || sha="$(sha_of "$pin_file")"
+    [ -n "$sha" ] || { echo "no sha in $pin_file"; exit 1; }
+    command -v cmake >/dev/null || { echo "cmake not found (brew install cmake)"; exit 1; }
+    xcode-select -p >/dev/null 2>&1 || { echo "Xcode command line tools required (xcode-select --install)"; exit 1; }
+    mkdir -p "$prefix"; src="$prefix/src"
+    if [ ! -d "$src/.git" ]; then git clone --filter=blob:none --no-checkout "$repo" "$src"; fi
+    git -C "$src" fetch -q --depth 1 origin "$sha"
+    git -C "$src" checkout -q --force "$sha"
+    short="$(git -C "$src" rev-parse --short HEAD)"
+    build="$prefix/build-$short"; rm -rf "$build"
+    # shellcheck disable=SC2086
+    cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_STATIC=ON \
+      -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF \
+      -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DCMAKE_INSTALL_PREFIX="$prefix/$short" $(flags_of "$pin_file")
+    cmake --build "$build" --config Release -j"$(sysctl -n hw.ncpu)" --target llama-server llama-bench llama-cli llama-quantize llama-gguf llama-mtmd-cli 2>&1 | tail -5
+    dest="$prefix/$short"; rm -rf "$dest"; mkdir -p "$dest/bin"
+    for b in llama-server llama-bench llama-cli llama-quantize llama-gguf llama-mtmd-cli; do
+      bin="$build/bin/$b"; [ -f "$bin" ] || { echo "missing $bin in build output"; exit 1; }
+      cp "$bin" "$dest/bin/"; codesign -f -s - "$dest/bin/$b" 2>/dev/null || true   # macOS 27 SIGKILLs fresh unsigned copies at exec (rc 137)
+      "$dest/bin/$b" --version >/dev/null 2>&1 || { echo "smoke test failed: $dest/bin/$b --version"; exit 1; }
+    done
+    cp "$src/build-info.cpp" "$dest/BUILD-INFO.txt" 2>/dev/null || true
+    echo "$sha" > "$dest/COMMIT"
+    ln -sfn "$dest" "$prefix/current"
+    rm -rf "$build"
+    echo "installed $dest -> $prefix/current"
+    "$dest/bin/llama-server" --version | head -1
+    echo "next: make sure registry.toml [runtimes.pinned] min_build <= this build, then 'llama-srvd runtime' and (for a model that should use it) bench-gate the switch" ;;
+  *) echo "usage: llama-runtime show | install [--sha <commit>] | doctor"; exit 2 ;;
+esac

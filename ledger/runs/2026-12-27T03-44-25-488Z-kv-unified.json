@@ -1,0 +1,86 @@
+{
+  "name": "kv-unified",
+  "ts": "2026-12-27T03:44:25.488Z",
+  "goal": "reuse",
+  "signature": "--jinja -fa on --kv-unified --cache-ram 32768 --mmproj /Users/huangziyu/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on --kv-unified --cache-ram 32768",
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "loadSec": 3,
+  "rssMB": 34607,
+  "rssAfterMB": 50559,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 524288, kv_unified = 'true'"
+  ],
+  "reps": "3",
+  "raw": {
+    "tg256": [
+      80.35699936250114,
+      81.61856985701387,
+      80.83374780441277
+    ],
+    "tg32k": [
+      77.33839460050625,
+      77.40931953565337,
+      75.82344258648928
+    ],
+    "pp8k": [
+      1205.1215772730395,
+      1403.889702917207,
+      1348.0298040783596
+    ],
+    "pp32k": [
+      1300.2373259498595,
+      1408.9574422945836,
+      1351.5459110160746
+    ],
+    "reuseMs": [
+      447.195,
+      446.745,
+      460.481
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      115.07578952379319,
+      112.29714327511442,
+      106.64709256889134
+    ]
+  },
+  "medians": {
+    "tg256": 80.83374780441277,
+    "tg32k": 77.33839460050625,
+    "pp8k": 1348.0298040783596,
+    "pp32k": 1351.5459110160746,
+    "reuseMs": 447.195,
+    "reuseEvalN": 525,
+    "par2": 112.29714327511442,
+    "rssMB": 50559
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  }
+}

@@ -1,0 +1,152 @@
+openapi: 3.0.3
+info:
+  title: local llm server — control API
+  version: 0.2.0
+  description: |
+    llama-srvd control port (default http://127.0.0.1:1237). The public port (default :1235)
+    serves llama-server's own OpenAI-compatible API (/v1/chat/completions, /v1/completions,
+    /v1/embeddings, /props, ...) routed per request by its "model" field, plus GET /health and a
+    registry-synthesised GET /v1/models. Errors on the public port are OpenAI-style
+    {"error":{"type","message"}}: 404 model_not_found / model_disabled, 500 model_invalid,
+    503 server_stopped / server_unavailable / model_file_missing, 409 server_busy,
+    429 insufficient_memory, 413 payload_too_large, 502 upstream_error.
+servers:
+  - url: http://127.0.0.1:1237
+paths:
+  /status:
+    get:
+      summary: daemon + every model (live)
+      parameters: [{ name: model, in: query, schema: { type: string }, description: only this worker }]
+      responses:
+        '200':
+          description: status; top-level fields describe the active worker (compat), workers{alias} every model
+          content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } }
+  /models:
+    get:
+      summary: registry entries with live state
+      responses: { '200': { description: list, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ModelEntry' } } } } } }
+  /events:
+    get:
+      summary: recent daemon events (loads, stops, evictions, config, registry warnings)
+      parameters: [{ name: n, in: query, schema: { type: integer, default: 50 } }]
+      responses: { '200': { description: lines, content: { application/json: { schema: { type: array, items: { type: string } } } } } }
+  /health:
+    get:
+      summary: liveness without touching any model
+      responses: { '200': { description: ok, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, state: { type: string }, version: { type: string } } } } } } }
+  /start:
+    post:
+      summary: clear a manual stop and load (default model, or "model")
+      requestBody: { content: { application/json: { schema: { type: object, properties: { model: { type: string } } } } } }
+      responses: { '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } } }
+  /stop:
+    post:
+      summary: unload every model and hold (public port answers 503 until /start)
+      responses: { '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } } }
+  /wake:
+    post:
+      summary: load without changing the hold
+      requestBody: { content: { application/json: { schema: { type: object, properties: { model: { type: string } } } } } }
+      responses: { '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } } }
+  /load:
+    post:
+      summary: load one model now (evicts an idle primary if the cap requires)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [model], properties: { model: { type: string } } } } } }
+      responses:
+        '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } }
+        '400': { description: model missing in body }
+        '409': { description: all resident primaries busy }
+  /unload:
+    post:
+      summary: unload one model (no hold)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [model], properties: { model: { type: string } } } } } }
+      responses: { '200': { description: status }, '404': { description: unknown model } }
+  /pin:
+    post:
+      summary: keep loaded (never idle-unload); default true
+      requestBody: { content: { application/json: { schema: { type: object, properties: { pinned: { type: boolean, default: true } } } } } }
+      responses: { '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } } }
+  /reload:
+    post:
+      summary: re-read server.conf + registry.toml, restart the loaded models (awaits them)
+      responses: { '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } } }
+  /flags:
+    post:
+      summary: set a model's llama-server flags (backup registry, rewrite block, reload) — what bench promote calls
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [model], properties: { model: { type: string }, flags: { oneOf: [{ type: array, items: { type: string } }, { type: string }] } } } } } }
+      responses: { '200': { description: status + flagsChanged{alias,flags,backup} }, '400': { description: no registry file } }
+  /config:
+    post:
+      summary: idle / residency policy (persisted to server.conf) plus PINNED and HOLD (in memory)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                IDLE_MIN: { type: number, description: 'minutes before an idle model is unloaded (default 30)' }
+                IDLE_MIN_PRESSURED: { type: number, description: 'same while free memory < MEM_FREE_PRESSURED_PCT (default 5)' }
+                MEM_FREE_PRESSURED_PCT: { type: number }
+                MAX_RESIDENT_PRIMARY: { type: integer, description: 'how many class="primary" models may be loaded at once' }
+                EVICT_WAIT_SEC: { type: integer }
+                PRELOAD: { type: string, enum: [none, sidecars, all, default] }
+                PINNED: { type: boolean }
+                HOLD: { type: boolean, description: 'true = manual stop (no wakes)' }
+      responses: { '200': { description: status, content: { application/json: { schema: { $ref: '#/components/schemas/Status' } } } } }
+components:
+  schemas:
+    ModelEntry:
+      type: object
+      properties:
+        alias: { type: string }
+        name: { type: string }
+        class: { type: string, enum: [primary, sidecar] }
+        enabled: { type: boolean }
+        state: { type: string, enum: [unloaded, loading, ready, stopping, disabled, invalid, unknown] }
+        runtime: { type: string }
+        ctx: { type: integer }
+        invalid: { type: array, items: { type: string } }
+        port: { type: integer }
+        draft: { type: string, nullable: true }
+    Worker:
+      type: object
+      properties:
+        alias: { type: string }
+        state: { type: string, enum: [unloaded, loading, ready, stopping] }
+        port: { type: integer }
+        pid: { type: integer }
+        rssMB: { type: integer }
+        coldStartSec: { type: number, nullable: true }
+        loadedAt: { type: integer, nullable: true }
+        upSec: { type: integer }
+        inFlight: { type: integer }
+        idleMin: { type: number }
+        idleThresholdMin: { type: number }
+        unloadCount: { type: integer }
+        lastUnload: { type: object, nullable: true, properties: { reason: { type: string }, at: { type: string }, secs: { type: number }, rssMB: { type: integer } } }
+        loadError: { type: string, nullable: true }
+        tg: { type: number, nullable: true, description: last decode tok/s }
+        pp: { type: number, nullable: true, description: last prompt tok/s }
+        lastCtxTokens: { type: integer, nullable: true }
+        model: { type: object, properties: { name: { type: string }, path: { type: string }, mmproj: { type: string, nullable: true }, sha256: { type: string, nullable: true }, runtime: { type: string }, class: { type: string }, ctx: { type: string }, parallel: { type: string }, flags: { type: array, items: { type: string } }, draft: { type: object, nullable: true }, enabled: { type: boolean }, invalid: { type: array, items: { type: string } }, meta: { type: object } } }
+    Status:
+      type: object
+      properties:
+        version: { type: string }
+        schemaVersion: { type: integer }
+        state: { type: string, enum: [unloaded, loading, stopping, ready] }
+        hold: { type: boolean }
+        pinned: { type: boolean }
+        default: { type: string }
+        active: { type: string }
+        rssMB: { type: integer, description: active worker (compat) }
+        pid: { type: integer }
+        tg: { type: number, nullable: true }
+        pp: { type: number, nullable: true }
+        memFreePct: { type: integer, nullable: true }
+        models: { type: array, items: { $ref: '#/components/schemas/ModelEntry' } }
+        workers: { type: object, additionalProperties: { $ref: '#/components/schemas/Worker' } }
+        runtimes: { type: object, additionalProperties: { type: object, properties: { kind: { type: string }, path: { type: string }, minBuild: { type: integer } } } }
+        registryWarnings: { type: array, items: { type: string } }
+        conf: { type: object }
+        daemonUpSec: { type: integer }

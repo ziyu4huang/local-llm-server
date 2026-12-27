@@ -1,29 +1,40 @@
 #!/usr/bin/env node
-// bench.mjs — fair, regression-protected A/B benchmark for llama-server flag candidates.
+// bench.mjs — fair, regression-protected A/B benchmark for the local llm server.
 //
-//   node bench.mjs run <name> [--flags "<flags>"] [--no-mmproj] [--ctx N] [--np N] [--reps 2] [--port 2246] [--goal tg256|pp32k|reuse|rss]
-//   node bench.mjs gate <run.json> [--base <baseline.json>] [--min-gain 0.05] [--max-regress 0.02] [--quality-tol 0]
-//   node bench.mjs promote <run.json> [--base <baseline.json>] [--keep-mmproj]   # gate -> write EXTRA_FLAGS -> daemon /reload -> ledger
+//   node bench.mjs run <name> [--model <alias>] [--runtime <name>] [--flags "<flags>"] [--extra "<args>"]
+//                              [--no-draft] [--no-mmproj] [--ctx N] [--np N] [--reps 2] [--port 2246] [--goal tg256|pp32k|tg32k|reuse|rss]
+//   node bench.mjs gate <run.json> [--base <baseline.json>] [--confirm <run2.json>] [--min-gain 0.05] [--max-regress 0.02] [--quality-tol 0]
+//   node bench.mjs promote <run.json> [--confirm <run2.json>]        # gate -> POST /flags -> ledger -> advance baseline
+//   node bench.mjs baseline <name> [...]                              # run, then record it as the baseline for model@runtime
+//   node bench.mjs canary [--model <alias>]                           # ~2 min regression check against the baseline (ledger/canary.tsv)
 //   node bench.mjs ledger [--md]
 //
 // Fairness contract (what makes two runs comparable):
-//   * the production daemon is put on hold (unloaded) for the duration, so the bench owns the GPU and RAM
+//   * the production daemon is put on hold (all models unloaded) for the duration, so the bench
+//     owns the GPU and RAM; it is released (HOLD=false) afterwards
 //   * identical model file, deterministic seeded prompts (per metric + rep), temperature 0, thinking off
 //   * one warm-up request per instance, `--reps` repetitions per metric, medians are compared
-//   * a flag set is promoted only if: goal metric gains >= --min-gain, no other speed metric regresses
-//     more than --max-regress, the 30-task exact-answer quality probe does not drop below baseline
-//     minus --quality-tol, and the repetition probe does not get worse. Everything is ledgered.
+//   * a candidate is promoted only if: goal metric gains >= --min-gain, no other speed metric
+//     regresses more than --max-regress, the 30-task exact-answer quality probe does not drop
+//     below baseline minus --quality-tol, the repetition probe does not get worse — and, when a
+//     second independent run is given (--confirm), that run passes too. Everything is ledgered.
+// Baselines live in ledger/baseline/<model>@<runtime>.json; every run in ledger/runs/.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
-import { loadConf, serverArgs, flagSignature } from '../lib/conf.mjs';
+import { loadConf, confPath } from '../srvd/conf.mjs';
+import { loadRegistry, registryPath, serverArgsFor, resolveRuntime, flagSignature as _flagSignature } from '../srvd/registry.mjs';
+export const flagSignature = _flagSignature;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TUNING = process.env.LLAMA_TUNING_DIR || path.resolve(HERE, '../../../_builds/llama-tuning');
-const RUNS = path.join(TUNING, 'runs');
-const LEDGER = path.join(TUNING, 'ledger.tsv');
+const LEDGER_DIR = process.env.LLAMA_LEDGER_DIR || path.resolve(HERE, '../ledger');
+const RUNS = path.join(LEDGER_DIR, 'runs');
+const LEDGER = path.join(LEDGER_DIR, 'runs.tsv');
+const CANARY = path.join(LEDGER_DIR, 'canary.tsv');
+const BASELINE_DIR = path.join(LEDGER_DIR, 'baseline');
+const baselineFile = (alias, runtime) => path.join(BASELINE_DIR, `${alias}@${runtime}.json`);
 
 // ---------- deterministic corpus ----------
 const WORDS = ('system design logic signal clock reset register address data memory cache controller state machine ' +
@@ -71,7 +82,7 @@ function control(port, method, p, body) { return request(port, method, p, body, 
 function rssMB(pid) { try { return Math.round(Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)]).toString().trim()) / 1024); } catch { return 0; } }
 
 // ---------- quality probe (exact answers, temperature 0, thinking off) ----------
-const QUALITY = [
+export const QUALITY = [
   ['What is 17*23? Reply with the number only.', '391'],
   ['What is 128/8? Reply with the number only.', '16'],
   ['What is 238*47? Reply with the number only.', '11186'],
@@ -123,7 +134,7 @@ async function par2(port, seed) {
   const rs = await Promise.all([tg(port, TG_PROMPTS[seed % 2] + ' Focus on verification.', 128), tg(port, 'Explain how a write-back cache handles a dirty eviction and a simultaneous miss.', 128)]);
   return { agg: rs.reduce((s, r) => s + (r.tps || 0), 0), wallMs: Date.now() - t, each: rs.map((r) => r.tps) };
 }
-async function quality(port) {
+export async function quality(port) {
   const fails = [];
   for (const [q, a] of QUALITY) {
     const d = await chat(port, [{ role: 'user', content: q }], { max_tokens: 24 });
@@ -134,7 +145,7 @@ async function quality(port) {
   }
   return { score: (QUALITY.length - fails.length) / QUALITY.length, n: QUALITY.length, fails };
 }
-async function repetition(port) {
+export async function repetition(port) {
   const d = await chat(port, [{ role: 'user', content: "List 50 different animals, one per line, numbered like '1. aardvark'. Never repeat an animal." }], { max_tokens: 420, ignore_eos: false });
   const lines = (d.choices?.[0]?.message?.content || '').split('\n').map((l) => l.replace(/^\s*\d+[.)]\s*/, '').trim().toLowerCase()).filter(Boolean);
   const counts = new Map(); let maxRun = 1, run = 1;
@@ -142,39 +153,64 @@ async function repetition(port) {
   const dup = [...counts.values()].filter((c) => c > 1).reduce((s, c) => s + c - 1, 0);
   return { lines: lines.length, dup, maxRun };
 }
-const median = (a) => { const s = [...a].filter((x) => typeof x === 'number').sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+export const median = (a) => { const s = [...a].filter((x) => typeof x === 'number').sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
-// ---------- run ----------
-async function cmdRun(args) {
-  const opt = { reps: 2, port: 2246, flags: null, noMmproj: false, keepProd: false, goal: null, ctx: null, np: null };
-  const pos = []; for (let i = 0; i < args.length; i++) { const a = args[i]; if (a.startsWith('--')) { const k = a.slice(2); const v = args[i + 1]; if (k === 'no-mmproj' || k === 'keep-prod') opt[k.replace(/-(\w)/g, (_, c) => c)] = true; else { opt[k.replace(/-(\w)/g, (_, c) => c)] = v; i++; } } else pos.push(a); }
-  const name = pos[0]; if (!name) throw new Error('run <name> required');
-  const conf = loadConf();
-  if (opt.ctx) conf.CTX = String(opt.ctx); if (opt.np) conf.PARALLEL = String(opt.np);
-  const mmproj = opt.noMmproj ? '' : conf.MMPROJ;
-  const flags = opt.flags ?? conf.EXTRA_FLAGS;
-  const argv = serverArgs(conf, { port: opt.port, alias: 'bench', extraFlags: flags, mmproj });
-  const signature = flagSignature(conf, { port: opt.port, alias: 'bench', extraFlags: flags, mmproj });
-  const ctl = Number(conf.CONTROL_PORT);
-  fs.mkdirSync(RUNS, { recursive: true });
-
-  if (!opt.keepProd) { // hold the production daemon: GPU/RAM exclusive for the bench, no wakes during it
-    const before = JSON.parse((await control(ctl, 'GET', '/status'))?.body || '{}');
-    if (before.state) {
-      await control(ctl, 'POST', '/stop');
-      for (let i = 0; i < 120; i++) { const s = JSON.parse((await control(ctl, 'GET', '/status'))?.body || '{}'); if (s.state === 'unloaded') break; await sleep(1000); }
-      console.log(`production daemon held (was ${before.state}, rss ${before.rssMB} MB)`);
-    }
+// ---------- candidate resolution (registry + overrides) ----------
+function parseOpts(args, defaults) {
+  const opt = { ...defaults }; const pos = [];
+  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md']);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith('--')) { pos.push(a); continue; }
+    const k = a.slice(2);
+    if (BOOL.has(k)) opt[k.replace(/-(\w)/g, (_, c) => c)] = true; else { opt[k.replace(/-(\w)/g, (_, c) => c)] = args[++i]; }
   }
-  console.log(`llama-server ${conf.LLAMA_SERVER_BIN} ${argv.join(' ')}`);
+  return { opt, pos };
+}
+export function resolveCandidate(opt) {
+  const conf = loadConf();
+  const reg = loadRegistry(registryPath(), { conf });
+  const m = opt.model ? reg.models.find((x) => x.alias === opt.model) : reg.models.find((x) => x.alias === reg.default);
+  if (!m) throw new Error(`model "${opt.model ?? reg.default}" not in registry ${registryPath()} (known: ${reg.models.map((x) => x.alias).join(', ')})`);
+  if (m.invalid.length) throw new Error(`model ${m.alias} is invalid: ${m.invalid.join('; ')}`);
+  const runtimeName = opt.runtime ?? m.runtime;
+  const rt = reg.runtimes[runtimeName];
+  if (!rt) throw new Error(`runtime "${runtimeName}" not in registry`);
+  const mm = { ...m };
+  if (opt.ctx) mm.ctx = String(opt.ctx);
+  if (opt.np) mm.parallel = String(opt.np);
+  const flags = opt.flags !== undefined && opt.flags !== null ? String(opt.flags).trim().split(/\s+/).filter(Boolean) : m.flags;
+  const draft = opt.noDraft ? null : m.draft;
+  const mmproj = opt.noMmproj ? '' : m.mmproj;
+  return { conf, reg, model: m, mm, runtimeName, rt, flags, draft, mmproj, extra: String(opt.extra ?? '').trim() ? String(opt.extra).trim().split(/\s+/) : [] };
+}
+function candidateArgs(c, port) {
+  const base = serverArgsFor(c.mm, { port, alias: 'bench', flags: c.flags, mmproj: c.mmproj, draft: c.draft });
+  return [...base, ...c.extra];
+}
+
+// ---------- bench server lifecycle ----------
+async function holdProduction(conf) {
+  const ctl = Number(conf.CONTROL_PORT);
+  const before = JSON.parse((await control(ctl, 'GET', '/status'))?.body || '{}');
+  if (!before.state) return { ctl, held: false };
+  await control(ctl, 'POST', '/stop');
+  for (let i = 0; i < 120; i++) { const s = JSON.parse((await control(ctl, 'GET', '/status'))?.body || '{}'); if (s.state === 'unloaded') break; await sleep(1000); }
+  console.log(`production daemon held (was ${before.state})`);
+  return { ctl, held: true };
+}
+async function startBenchServer(c, port) {
+  const { bin, info } = resolveRuntime(c.rt);
+  const argv = candidateArgs(c, port);
+  console.log(`${bin} ${argv.join(' ')}`);
   const t0 = Date.now();
-  const child = spawn(conf.LLAMA_SERVER_BIN, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(bin, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
   const exited = new Promise((r) => child.on('exit', r));
   let ready = false;
   while (Date.now() - t0 < 900000) {
     if (child.exitCode !== null) break;
-    const h = await request(opt.port, 'GET', '/health', null, 2000).catch(() => null);
+    const h = await request(port, 'GET', '/health', null, 2000).catch(() => null);
     if (h && h.status === 200) { ready = true; break; }
     await sleep(1000);
   }
@@ -182,110 +218,189 @@ async function cmdRun(args) {
   const loadSec = +((Date.now() - t0) / 1000).toFixed(1);
   await sleep(1500);
   const rss = rssMB(child.pid);
-  const info = out.split('\n').filter((l) => /flash_attn|n_ctx\s*=|n_ctx_per_seq|speculative|n_seq_max|kv_unified|cache type|type_k|type_v|mlock|lazy/i.test(l)).map((l) => l.replace(/^.*?\b(I|W)\s+/, '')).slice(0, 14);
-  console.log(`ready in ${loadSec}s, rss ${rss} MB`);
-
-  await tg(opt.port, 'Warm up: describe a sunrise in two sentences.', 128, true); // warm-up: shader compile + graph alloc + GPU ramp (first rep after load is otherwise ~25% slow)
-  await pp(opt.port, corpus(hash(`${name}:warm`), 2000) + '\n\nReply OK.');
+  const infoLines = out.split('\n').filter((l) => /flash_attn|n_ctx\s*=|n_ctx_per_seq|speculative|n_seq_max|kv_unified|cache type|type_k|type_v|mlock|lazy|draft/i.test(l)).map((l) => l.replace(/^.*?\b(I|W)\s+/, '')).slice(0, 14);
+  console.log(`ready in ${loadSec}s, rss ${rss} MB (${info.version} build ${info.build ?? '?'})`);
+  const stop = async () => { child.kill('SIGTERM'); await Promise.race([exited, sleep(15000)]); if (child.exitCode === null) child.kill('SIGKILL'); };
+  return { child, bin, info, argv, out: () => out, loadSec, rss, infoLines, stop };
+}
+async function warmUp(port, name) {
+  await tg(port, 'Warm up: describe a sunrise in two sentences.', 128, true); // shader compile + graph alloc + GPU ramp (first rep after load is otherwise ~25% slow)
+  await pp(port, corpus(hash(`${name}:warm`), 2000) + '\n\nReply OK.');
+}
+async function measureFull(port, name, reps) {
   const m = { tg256: [], tg32k: [], pp8k: [], pp32k: [], reuseMs: [], reuseEvalN: [], par2: [] };
-  for (let rep = 0; rep < opt.reps; rep++) {
-    m.tg256.push((await tg(opt.port, TG_PROMPTS[rep % 2], 256)).tps);
+  for (let rep = 0; rep < reps; rep++) {
+    m.tg256.push((await tg(port, TG_PROMPTS[rep % 2], 256)).tps);
     const p8 = corpus(hash(`${name}:pp8k:${rep}`), 6200);   // ~8K tokens
     const p32 = corpus(hash(`${name}:pp32k:${rep}`), 25000); // ~32K tokens
-    const r8 = await pp(opt.port, p8 + '\n\nReply with the single word OK.'); m.pp8k.push(r8.tps);
-    const r32 = await pp(opt.port, p32 + '\n\nReply with the single word OK.'); m.pp32k.push(r32.tps);
-    const ru = await pp(opt.port, p32 + '\n\nSecond question: what is 7+5? Reply with the number only.'); // prefix cached from the previous call
+    const r8 = await pp(port, p8 + '\n\nReply with the single word OK.'); m.pp8k.push(r8.tps);
+    const r32 = await pp(port, p32 + '\n\nReply with the single word OK.'); m.pp32k.push(r32.tps);
+    const ru = await pp(port, p32 + '\n\nSecond question: what is 7+5? Reply with the number only.'); // prefix cached from the previous call
     m.reuseMs.push(ru.promptMs ?? ru.wallMs); m.reuseEvalN.push(ru.n);
-    m.tg32k.push((await tg(opt.port, p32 + '\n\nNow write a 250-word summary of the text above.', 256)).tps); // decode AT agent-like depth (llama-bench: tg falls 77 -> 50 t/s from depth 0 -> 262K)
-    const p2 = await par2(opt.port, rep); m.par2.push(p2.agg);
-    console.log(`rep ${rep + 1}/${opt.reps}: tg256 ${m.tg256.at(-1)?.toFixed(1)} tg32k ${m.tg32k.at(-1)?.toFixed(1)} pp8k ${m.pp8k.at(-1)?.toFixed(0)} pp32k ${m.pp32k.at(-1)?.toFixed(0)} reuse ${Math.round(m.reuseMs.at(-1))}ms (eval ${ru.n}) par2 ${p2.agg.toFixed(1)} tok/s`);
+    m.tg32k.push((await tg(port, p32 + '\n\nNow write a 250-word summary of the text above.', 256)).tps); // decode AT agent-like depth (llama-bench: tg falls 77 -> 50 t/s from depth 0 -> 262K)
+    const p2 = await par2(port, rep); m.par2.push(p2.agg);
+    console.log(`rep ${rep + 1}/${reps}: tg256 ${m.tg256.at(-1)?.toFixed(1)} tg32k ${m.tg32k.at(-1)?.toFixed(1)} pp8k ${m.pp8k.at(-1)?.toFixed(0)} pp32k ${m.pp32k.at(-1)?.toFixed(0)} reuse ${Math.round(m.reuseMs.at(-1))}ms (eval ${ru.n}) par2 ${p2.agg.toFixed(1)} tok/s`);
   }
-  const q = await quality(opt.port); console.log(`quality ${q.score * q.n}/${q.n}`);
-  const rep = await repetition(opt.port); console.log(`repetition: ${rep.lines} lines, ${rep.dup} duplicates, max run ${rep.maxRun}`);
-  const rssAfter = rssMB(child.pid);
-  child.kill('SIGTERM'); await Promise.race([exited, sleep(15000)]); if (child.exitCode === null) child.kill('SIGKILL');
-  if (!opt.keepProd) await control(ctl, 'POST', '/config', { HOLD: false }); // back to auto-wake (unloaded until a request arrives)
+  return { raw: m, medians: { tg256: median(m.tg256), tg32k: median(m.tg32k), pp8k: median(m.pp8k), pp32k: median(m.pp32k), reuseMs: median(m.reuseMs), reuseEvalN: median(m.reuseEvalN), par2: median(m.par2) } };
+}
+async function measureCanary(port, name) {
+  await warmUp(port, name);
+  const m = { tg256: [], reuseMs: [] };
+  for (let rep = 0; rep < 3; rep++) {
+    m.tg256.push((await tg(port, TG_PROMPTS[rep % 2], 256)).tps);
+    const p32 = corpus(hash(`${name}:pp32k:${rep}`), 25000);
+    await pp(port, p32 + '\n\nReply with the single word OK.');
+    const ru = await pp(port, p32 + '\n\nSecond question: what is 7+5? Reply with the number only.');
+    m.reuseMs.push(ru.promptMs ?? ru.wallMs);
+  }
+  return { tg256: median(m.tg256), reuseMs: median(m.reuseMs), raw: m };
+}
+
+// ---------- run / baseline ----------
+async function cmdRun(args, { asBaseline = false } = {}) {
+  const { opt, pos } = parseOpts(args, { reps: 2, port: 2246, goal: null });
+  const name = pos[0]; if (!name) throw new Error(`${asBaseline ? 'baseline' : 'run'} <name> required`);
+  const c = resolveCandidate(opt);
+  const port = Number(opt.port);
+  fs.mkdirSync(RUNS, { recursive: true }); fs.mkdirSync(BASELINE_DIR, { recursive: true });
+  const prod = opt.keepProd ? { ctl: Number(c.conf.CONTROL_PORT), held: false } : await holdProduction(c.conf);
+  const srv = await startBenchServer(c, port);
+  await warmUp(port, name);
+  const { raw, medians } = await measureFull(port, name, Number(opt.reps));
+  const q = await quality(port); console.log(`quality ${q.score * q.n}/${q.n}`);
+  const rep = await repetition(port); console.log(`repetition: ${rep.lines} lines, ${rep.dup} duplicates, max run ${rep.maxRun}`);
+  const rssAfter = rssMB(srv.child.pid);
+  const draftLine = srv.out().split('\n').findLast?.((l) => /draft acceptance|n_draft|acceptance/i.test(l)) ?? null;
+  await srv.stop();
+  if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false }); // back to auto-wake (unloaded until a request arrives)
   const result = {
-    name, ts: new Date().toISOString(), goal: opt.goal, signature, flags, mmproj: !!mmproj, ctx: conf.CTX, np: conf.PARALLEL,
-    model: path.basename(conf.MODEL), serverVersion: (execFileSync(conf.LLAMA_SERVER_BIN, ['--version']).toString().match(/version:\s*([^\s]+)/) || [])[1],
-    loadSec, rssMB: rss, rssAfterMB: rssAfter, info, reps: opt.reps, raw: m,
-    medians: { tg256: median(m.tg256), tg32k: median(m.tg32k), pp8k: median(m.pp8k), pp32k: median(m.pp32k), reuseMs: median(m.reuseMs), reuseEvalN: median(m.reuseEvalN), par2: median(m.par2), rssMB: rssAfter },
-    quality: q, repetition: rep,
+    name, ts: new Date().toISOString(), goal: opt.goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
+    signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
+    model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin,
+    loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(opt.reps), raw, medians, quality: q, repetition: rep, draftLine,
   };
   const file = path.join(RUNS, `${result.ts.replace(/[:.]/g, '-')}-${name}.json`);
   fs.writeFileSync(file, JSON.stringify(result, null, 2));
   console.log(`result -> ${file}`);
   console.log(JSON.stringify(result.medians));
+  if (asBaseline) recordBaseline(result, file);
+  return file;
+}
+function recordBaseline(res, file) {
+  const b = baselineFile(res.modelAlias, res.runtime);
+  fs.copyFileSync(file, b);
+  console.log(`baseline for ${res.modelAlias}@${res.runtime} is now this run: ${b}`);
 }
 
 // ---------- gate / promote / ledger ----------
-const SPEED = ['tg256', 'tg32k', 'pp8k', 'pp32k', 'par2'];  // higher is better (tg32k = decode at ~32K depth, the agent-realistic number)
-function gate(res, base, o = {}) {
+export const SPEED = ['tg256', 'tg32k', 'pp8k', 'pp32k', 'par2'];  // higher is better (tg32k = decode at ~32K depth, the agent-realistic number)
+export function gate(res, base, o = {}) {
   const minGain = o.minGain ?? 0.05, maxRegress = o.maxRegress ?? 0.02, qualityTol = o.qualityTol ?? 0;
   const goal = o.goal || res.goal || 'tg256';
+  // pass = no guard violated (the goal row is informational: a missed gain is NEUTRAL, not FAIL)
   const rows = []; let pass = true;
   for (const k of SPEED) {
     const a = base.medians[k], b = res.medians[k]; const d = a ? (b - a) / a : 0;
-    const ok = k === goal ? d >= minGain : d >= -maxRegress; pass &&= ok;
-    rows.push({ metric: k, base: a, cand: b, delta: d, ok, role: k === goal ? 'goal' : 'guard' });
+    const isGoal = k === goal; const ok = isGoal ? d >= minGain : d >= -maxRegress;
+    if (!isGoal) pass &&= ok;
+    rows.push({ metric: k, base: a, cand: b, delta: d, ok, role: isGoal ? 'goal' : 'guard' });
   }
   const ru = { base: base.medians.reuseMs, cand: res.medians.reuseMs, delta: base.medians.reuseMs ? (res.medians.reuseMs - base.medians.reuseMs) / base.medians.reuseMs : 0 };
-  ru.ok = ru.delta <= 0.10; if (goal === 'reuse') { ru.ok = ru.delta <= -minGain; } pass &&= ru.ok;
+  ru.ok = goal === 'reuse' ? ru.delta <= -minGain : ru.delta <= 0.10; if (goal !== 'reuse') pass &&= ru.ok;
   const qr = { base: base.quality.score, cand: res.quality.score, delta: res.quality.score - base.quality.score };
   qr.ok = qr.delta >= -qualityTol; pass &&= qr.ok;
   const rr = { base: base.repetition.dup, cand: res.repetition.dup }; rr.ok = rr.cand <= rr.base + 1; pass &&= rr.ok;
   const ms = { base: base.medians.rssMB, cand: res.medians.rssMB, delta: base.medians.rssMB ? (res.medians.rssMB - base.medians.rssMB) / base.medians.rssMB : 0 };
-  if (goal === 'rss') { ms.ok = ms.delta <= -Math.min(minGain, 0.03); pass &&= ms.ok; }
+  ms.ok = goal === 'rss' ? ms.delta <= -Math.min(minGain, 0.03) : true;   // memory is a goal or neutral, never a guard
   const gained = rows.find((r) => r.role === 'goal')?.delta >= minGain || (goal === 'reuse' && ru.delta <= -minGain) || (goal === 'rss' && ms.delta <= -0.03);
   const verdict = !pass ? 'FAIL' : gained ? 'PASS' : 'NEUTRAL';
   return { verdict, goal, rows, reuse: ru, quality: qr, repetition: rr, memory: ms };
 }
-async function cmdGate(args) {
-  const file = args[0]; if (!file) throw new Error('gate <run.json>');
-  const res = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const baseFile = args.includes('--base') ? args[args.indexOf('--base') + 1] : path.join(RUNS, 'BASELINE.json');
-  const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
-  const o = {}; for (const k of ['min-gain', 'max-regress', 'quality-tol', 'goal']) if (args.includes(`--${k}`)) o[k.replace(/-(\w)/g, (_, c) => c)] = isNaN(+args[args.indexOf(`--${k}`) + 1]) ? args[args.indexOf(`--${k}`) + 1] : +args[args.indexOf(`--${k}`) + 1];
-  const g = gate(res, base, o);
-  console.log(`candidate ${res.name}  vs  baseline ${base.name}  (goal: ${g.goal})`);
+/** Two independent runs must both pass (noise control); returns the combined verdict + both gate results. */
+export function confirmGate(g1, g2) {
+  if (!g2) return { verdict: g1.verdict, confirmed: null };
+  const verdict = g1.verdict === 'PASS' && g2.verdict === 'PASS' ? 'PASS' : g1.verdict === 'FAIL' || g2.verdict === 'FAIL' ? 'FAIL' : 'NEUTRAL';
+  return { verdict, confirmed: g2 };
+}
+function printGate(res, base, g, cg) {
+  console.log(`candidate ${res.name} (${res.modelAlias}@${res.runtime})  vs  baseline ${base.name} (${base.modelAlias ?? '?'}@${base.runtime ?? 'brew'})  goal: ${g.goal}`);
   for (const r of g.rows) console.log(`  ${r.ok ? 'ok ' : 'BAD'} ${r.metric.padEnd(7)} ${(r.role === 'goal' ? 'goal  ' : 'guard ')} ${r.base?.toFixed(1)} -> ${r.cand?.toFixed(1)}  (${(r.delta * 100).toFixed(1)}%)`);
   console.log(`  ${g.reuse.ok ? 'ok ' : 'BAD'} reuse   ms ${g.reuse.base?.toFixed(0)} -> ${g.reuse.cand?.toFixed(0)} (${(g.reuse.delta * 100).toFixed(1)}%)`);
   console.log(`  ${g.quality.ok ? 'ok ' : 'BAD'} quality ${(g.quality.base * base.quality.n).toFixed(0)}/${base.quality.n} -> ${(g.quality.cand * res.quality.n).toFixed(0)}/${res.quality.n}`);
   console.log(`  ${g.repetition.ok ? 'ok ' : 'BAD'} repetition dup ${g.repetition.base} -> ${g.repetition.cand}`);
   console.log(`  ${g.memory.ok ? 'ok ' : '   '} rss ${g.memory.base} -> ${g.memory.cand} MB (${(g.memory.delta * 100).toFixed(1)}%)`);
-  console.log(`VERDICT: ${g.verdict}`);
-  if (!args.includes('--no-ledger')) ledgerRow(res, g, false, o.note || '');
-  if (args.includes('--json')) console.log(JSON.stringify(g));
-  return g;
+  if (cg.confirmed) console.log(`  confirmation run: ${cg.confirmed.verdict}`);
+  console.log(`VERDICT: ${cg.verdict}`);
 }
+function gateOpts(args) {
+  const o = {};
+  for (const k of ['min-gain', 'max-regress', 'quality-tol', 'goal']) if (args.includes(`--${k}`)) { const v = args[args.indexOf(`--${k}`) + 1]; o[k.replace(/-(\w)/g, (_, c) => c)] = isNaN(+v) ? v : +v; }
+  return o;
+}
+function defaultBaseline(res) { return baselineFile(res.modelAlias ?? 'qwen4-gguf', res.runtime ?? 'brew'); }
 function ledgerRow(res, g, promoted, note) {
-  if (!fs.existsSync(LEDGER)) fs.writeFileSync(LEDGER, 'ts\tname\tgoal\tverdict\tpromoted\ttg256\tpp8k\tpp32k\treuse_ms\tpar2\tquality\trss_mb\tload_s\tnp\tmmproj\tflags\tnote\n');
+  if (!fs.existsSync(LEDGER)) fs.writeFileSync(LEDGER, 'ts\tname\tmodel\truntime\tgoal\tverdict\tpromoted\ttg256\tpp8k\tpp32k\treuse_ms\tpar2\tquality\trss_mb\tload_s\tnp\tmmproj\tflags\tnote\n');
   const f = (x) => x == null ? '' : (typeof x === 'number' ? (Number.isInteger(x) ? x : x.toFixed(1)) : x);
-  fs.appendFileSync(LEDGER, [res.ts, res.name, g?.goal || res.goal || '', g?.verdict || '', promoted ? 'yes' : 'no', f(res.medians.tg256), f(res.medians.pp8k), f(res.medians.pp32k), f(res.medians.reuseMs), f(res.medians.par2), `${res.quality.score * res.quality.n}/${res.quality.n}`, res.medians.rssMB, res.loadSec, res.np, res.mmproj ? 'yes' : 'no', res.flags.replace(/\t/g, ' '), note || ''].join('\t') + '\n');
+  fs.appendFileSync(LEDGER, [res.ts, res.name, res.modelAlias ?? '', res.runtime ?? '', g?.goal || res.goal || '', g?.verdict || '', promoted ? 'yes' : 'no', f(res.medians.tg256), f(res.medians.pp8k), f(res.medians.pp32k), f(res.medians.reuseMs), f(res.medians.par2), `${res.quality.score * res.quality.n}/${res.quality.n}`, res.medians.rssMB, res.loadSec, res.np, res.mmproj ? 'yes' : 'no', (res.flags ?? '').replace(/\t/g, ' '), note || ''].join('\t') + '\n');
+}
+async function cmdGate(args) {
+  const file = args[0]; if (!file) throw new Error('gate <run.json>');
+  const res = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const baseFile = args.includes('--base') ? args[args.indexOf('--base') + 1] : defaultBaseline(res);
+  if (!fs.existsSync(baseFile)) throw new Error(`no baseline at ${baseFile} — run: node bench.mjs baseline <name> (same model@runtime)`);
+  const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
+  const o = gateOpts(args);
+  const g = gate(res, base, o);
+  let g2 = null;
+  if (args.includes('--confirm')) { const r2 = JSON.parse(fs.readFileSync(args[args.indexOf('--confirm') + 1], 'utf8')); g2 = gate(r2, base, o); }
+  const cg = confirmGate(g, g2);
+  printGate(res, base, g, cg);
+  if (!args.includes('--no-ledger')) ledgerRow(res, { ...g, verdict: cg.verdict }, false, o.note || (g2 ? `confirmed=${g2.verdict}` : ''));
+  if (args.includes('--json')) console.log(JSON.stringify({ gate: g, confirm: g2, verdict: cg.verdict }));
+  return cg;
 }
 async function cmdPromote(args) {
   const file = args[0]; const res = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const baseFile = args.includes('--base') ? args[args.indexOf('--base') + 1] : path.join(RUNS, 'BASELINE.json');
+  const baseFile = args.includes('--base') ? args[args.indexOf('--base') + 1] : defaultBaseline(res);
   const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
-  const o = {}; for (const k of ['min-gain', 'max-regress', 'quality-tol', 'goal']) if (args.includes(`--${k}`)) o[k.replace(/-(\w)/g, (_, c) => c)] = +args[args.indexOf(`--${k}`) + 1] || args[args.indexOf(`--${k}`) + 1];
+  const o = gateOpts(args);
   const g = gate(res, base, o);
-  const conf = loadConf();
-  if (g.verdict !== 'PASS') { ledgerRow(res, g, false, 'not promoted'); console.log(`refusing to promote: ${g.verdict}`); process.exit(2); }
-  const newFlags = res.flags;
-  const confFile = process.env.SRVD_CONF || path.join(process.env.HOME, '.config', 'llama-srvd', 'server.conf');
-  const backup = `${confFile}.bak.${new Date().toISOString().replace(/[:.]/g, '-')}`;
-  fs.copyFileSync(confFile, backup);
-  let txt = fs.readFileSync(confFile, 'utf8');
-  txt = /^EXTRA_FLAGS=.*$/m.test(txt) ? txt.replace(/^EXTRA_FLAGS=.*$/m, `EXTRA_FLAGS=${newFlags}`) : `${txt}\nEXTRA_FLAGS=${newFlags}\n`;
-  txt = /^MMPROJ=.*$/m.test(txt) ? txt.replace(/^MMPROJ=.*$/m, `MMPROJ=${res.mmproj ? conf.MMPROJ : ''}`) : txt;
-  fs.writeFileSync(confFile, txt);
-  const ctl = Number(conf.CONTROL_PORT);
-  const r = await control(ctl, 'POST', '/reload', {});   // daemon re-reads the file and restarts llama-server with the promoted flags
+  let g2 = null;
+  if (args.includes('--confirm')) { const r2 = JSON.parse(fs.readFileSync(args[args.indexOf('--confirm') + 1], 'utf8')); g2 = gate(r2, base, o); }
+  const cg = confirmGate(g, g2);
+  printGate(res, base, g, cg);
+  if (res.extra) { ledgerRow(res, { ...g, verdict: 'FAIL' }, false, 'not promoted: --extra candidates need a registry change (draft/mmproj), promote by editing registry.toml + llama-srvd reload'); console.log('refusing to promote a candidate that used --extra'); process.exit(2); }
+  if (cg.verdict !== 'PASS') { ledgerRow(res, { ...g, verdict: cg.verdict }, false, 'not promoted'); console.log(`refusing to promote: ${cg.verdict}`); process.exit(2); }
+  const conf = loadConf(); const ctl = Number(conf.CONTROL_PORT);
+  const r = await control(ctl, 'POST', '/flags', { model: res.modelAlias, flags: res.flags.split(/\s+/).filter(Boolean) });   // the daemon rewrites registry.toml and reloads that model
   const st = r ? JSON.parse(r.body) : {};
-  ledgerRow(res, g, true, `promoted; reload -> ${st.state} in ${st.coldStartSec}s (backup ${path.basename(backup)})`);
-  console.log(`promoted: EXTRA_FLAGS=${newFlags}  MMPROJ=${res.mmproj ? 'kept' : 'dropped'}  reload -> ${st.state} (${st.coldStartSec}s, rss ${st.rssMB} MB)`);
-  console.log(`baseline for the next candidates is now this run: cp ${file} ${path.join(RUNS, 'BASELINE.json')}`);
-  fs.copyFileSync(file, path.join(RUNS, 'BASELINE.json'));
+  if (!r || r.status !== 200) { ledgerRow(res, g, false, `promote failed: /flags ${r?.status}`); throw new Error(`/flags failed: ${r?.status} ${JSON.stringify(st).slice(0, 300)}`); }
+  const w = st.workers?.[res.modelAlias] ?? {};
+  ledgerRow(res, g, true, `promoted; reload -> ${w.state} in ${w.coldStartSec}s (backup ${path.basename(st.flagsChanged?.backup ?? '-')})`);
+  console.log(`promoted: ${res.modelAlias} flags <- "${res.flags}"  reload -> ${w.state} (${w.coldStartSec}s, rss ${w.rssMB} MB)`);
+  recordBaseline(res, file);
+}
+async function cmdCanary(args) {
+  const { opt } = parseOpts(args, {});
+  const c = resolveCandidate({ ...opt, flags: undefined, extra: undefined, noDraft: undefined, noMmproj: undefined, ctx: undefined, np: undefined });   // exactly the production config
+  const base = baselineFile(c.mm.alias, c.runtimeName);
+  if (!fs.existsSync(base)) { console.log(`CANARY: no baseline for ${c.mm.alias}@${c.runtimeName} (${base}) — run: node bench.mjs baseline <name>`); return; }
+  const b = JSON.parse(fs.readFileSync(base, 'utf8'));
+  const port = 2246;
+  const prod = await holdProduction(c.conf);
+  const srv = await startBenchServer(c, port);
+  const m = await measureCanary(port, `canary-${c.mm.alias}`);
+  const rss = rssMB(srv.child.pid);
+  await srv.stop();
+  if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false });
+  const dTg = b.medians.tg256 ? (m.tg256 - b.medians.tg256) / b.medians.tg256 : 0;
+  const dRe = b.medians.reuseMs ? (m.reuseMs - b.medians.reuseMs) / b.medians.reuseMs : 0;
+  const verdict = dTg < -0.05 || dRe > 0.5 ? 'REGRESSION' : 'ok';
+  console.log(`canary ${c.mm.alias}@${c.runtimeName}: tg256 ${b.medians.tg256?.toFixed(1)} -> ${m.tg256?.toFixed(1)} (${(dTg * 100).toFixed(1)}%)  reuse ${b.medians.reuseMs?.toFixed(0)} -> ${m.reuseMs?.toFixed(0)} ms (${(dRe * 100).toFixed(1)}%)  rss ${b.medians.rssMB} -> ${rss} MB  flags "${c.flags.join(' ')}"  build ${srv.info.build}`);
+  console.log(`CANARY: ${verdict}`);
+  if (!fs.existsSync(CANARY)) fs.writeFileSync(CANARY, 'ts\tmodel\truntime\ttg256\ttg256_base\treuse_ms\treuse_ms_base\trss_mb\tbuild\tflags\tverdict\n');
+  fs.appendFileSync(CANARY, [new Date().toISOString(), c.mm.alias, c.runtimeName, m.tg256?.toFixed(1), b.medians.tg256?.toFixed(1), m.reuseMs?.toFixed(0), b.medians.reuseMs?.toFixed(0), rss, srv.info.build, c.flags.join(' '), verdict].join('\t') + '\n');
+  if (verdict === 'REGRESSION') process.exit(1);
 }
 function cmdLedger(args) {
   if (!fs.existsSync(LEDGER)) return console.log('(ledger empty)');
@@ -294,11 +409,15 @@ function cmdLedger(args) {
   else console.log([head, ...rows].map((r) => r.join('\t')).join('\n'));
 }
 
-const [cmd, ...rest] = process.argv.slice(2);
-try {
-  if (cmd === 'run') await cmdRun(rest);
-  else if (cmd === 'gate') await cmdGate(rest);
-  else if (cmd === 'promote') await cmdPromote(rest);
-  else if (cmd === 'ledger') cmdLedger(rest);
-  else { console.error('usage: bench.mjs run|gate|promote|ledger'); process.exit(2); }
-} catch (e) { console.error(e.stack || e); process.exit(1); }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  try {
+    if (cmd === 'run') await cmdRun(rest);
+    else if (cmd === 'baseline') await cmdRun(rest, { asBaseline: true });
+    else if (cmd === 'gate') await cmdGate(rest);
+    else if (cmd === 'promote') await cmdPromote(rest);
+    else if (cmd === 'canary') await cmdCanary(rest);
+    else if (cmd === 'ledger') cmdLedger(rest);
+    else { console.error('usage: bench.mjs run|baseline|gate|promote|canary|ledger'); process.exit(2); }
+  } catch (e) { console.error(e.stack || e); process.exit(1); }
+}

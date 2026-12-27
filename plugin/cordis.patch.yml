@@ -1,0 +1,22 @@
+# @local/llama-server — the local llm server (repo: local-llm-server) as a DSH plugin.
+#
+#   Host plugin (index.js): the llama_server agent tool (status/models/start/stop/wake/load/
+#   unload/pin/config/reload/ledger/events), the /llama-server command, and the authenticated
+#   Fetch routes the sidebar page reads (status/events/ledger) and writes (start/stop/load/
+#   unload/pin/config/reload). Browser half (client.js): the "Local LLM Server" main panel
+#   (model registry with per-model load/unload, live RAM/tok-s, idle policy, events, ledger),
+#   its sidebar.panellist entry and a status pill at the sidebar foot.
+#
+# The server itself is NOT started by DSH: in the repo, `bin/bootstrap.sh` installs the launchd
+# agent `local.llama-srvd` (srvd/srvd.mjs: model registry, per-request routing, idle memory
+# release, on-demand cold start) and optionally the menu bar app. DSH provider routes point at
+# http://127.0.0.1:1235/v1 — one provider per registry model, each sending its alias as "model"
+# (see README § DSH plugin).
+#
+# Optional row config (all fields have defaults):
+#   controlUrl   the daemon's control port (default: http://127.0.0.1:1237)
+#   ledgerPath   the tuning ledger the page shows (default: <repo>/ledger/runs.tsv)
+- insert:
+    - id: llama-server
+      name: '@local/llama-server'
+      config: {}

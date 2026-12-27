@@ -2,7 +2,7 @@
 
 > 定位:**「local llm server」= 這台 Mac(以及任何 Apple Silicon 機器)上給 agent 用的本機 LLM 推理後端。**
 > 目前只跑 Qwen4-35B-A3B,但整個設計以「可換模型、可加速、可被 agent 自己調校」為目標。
-> 本文是提案,不是完成報告;§9 列出需要你拍板的事項。
+> 本文是提案;**§0.1 是執行狀態(2026-12-27)**,§9 列出需要你拍板的事項(已拍板的在 §0.1 記錄)。
 
 ---
 
@@ -13,6 +13,20 @@
 - 提議把它拆成獨立 repo `local-llm-server`(保留 git 歷史),推上 GitHub,附一鍵重建;DSH plugin 成為該 repo 的一個子目錄;agent-native = OpenAPI 控制 API + MCP server + `AGENTS.md` 迴圈契約 + skill + 機讀帳本。
 - 迴歸閘:分層 baseline(T0 微觀 / T1 合成 / T2 agent 追蹤重播 / T3 品質 / T4 浸泡),晉升只走 PASS,加上每日 canary 偵測「升級 llama.cpp / macOS 之後變慢」。
 - LM Studio:**本體已無用可移除,但 `~/.lmstudio/models` 裡有 3 樣東西是活的**(Qwen4 GGUF 正被伺服器讀取、RadixArk DFlash2 drafter 是下一個實驗、bge-m3 是 embedding 候選),要先搬再刪;另外 30 GB 的 MLX 版 Qwen4 + 4.7 GB extensions 是純垃圾,可直接刪(見 §7)。
+
+### 0.1 執行狀態(2026-12-27)
+
+| 階段 | 狀態 | 落地 / 證據 |
+|---|---|---|
+| **P0 模型搬家 + LM Studio 清理** | ✅ 完成 | 活檔搬到 `~/Models/local-llm-server/{qwen4-35b-a3b,qwen4-35b-a3b-dflash2,bge-m3}`(附 `SHA256SUMS.txt`,registry 以 sha256 釘住、首次載入驗證 19 s);`~/.lmstudio`(75 GB)、App、`lms` PATH 段全刪;磁碟 455 → 495 GiB |
+| **P2 獨立 repo + plugin + CI** | ✅ 完成 | public repo `github.com/hiorgos/local-llm-server`(subtree split 保留歷史 `f95387e`、`5419b91`);`bin/bootstrap.sh` 一鍵;GitHub Actions(shellcheck + 40 測試 + MCP handshake);DSH plugin v0.2.0 以 `link:` 掛載、`Tool.listTools` 見 12 個 action 的 `llama_server`;eda-cad-builder 已移除副本、留 [external-repos.md §6 指標](https://github.com/ziyu4huang/eda-cad-builder/blob/main/docs/external-repos.md) |
+| **P4 模型註冊表 + 多模型(核心)** | ✅ 完成 | `~/.config/llama-srvd/registry.toml`(alias → 檔案 / sha256 / ctx / flags / drafter / mmproj / idle_min / min_build);`srvd/router.mjs` 依請求 `model` 路由 + `/load` `/unload` `/models`;每模型 idle 釋放、`MAX_RESIDENT_PRIMARY` + 409 `server_busy`;選單列與側邊欄「Models」分頁逐模型載入 / 卸載。**未做**:每個模型一個 DSH provider row(目前只有 `llamacpp/qwen4-gguf`) |
+| **P3 baseline / 迴歸閘硬化** | ◐ 部分 | `bench.mjs` 已註冊表化(run / baseline / gate / promote / canary / ledger),純函式 `gate()` + `tests/gate.test.mjs`(guards 定 FAIL、goal 定 PASS/NEUTRAL);`--confirm` 雙跑。**未做**:每日 canary 的 launchd 排程與選單列 ⚠️ |
+| **P1 source build + DFlash2 閘門** | ⏸ 暫緩(你指示「以後」) | `runtime/llama.cpp.pin` + `bin/llama-runtime install` 已就緒(pin 尚為 `sha=master` 佔位,執行時要填 ≥ #33695 的 commit);`llama-srvd doctor` 對「pinned runtime 未安裝」報 WARN。**不跑任何 bench 直到你說開始** |
+| **P5 進階** | ⏳ 未開始 | KV 停車、T2 追蹤重播、替代 runtime |
+
+已拍板的決策:repo **public**;模型放 `~/Models/local-llm-server/`(不進 git);eda-cad-builder 內的舊副本 **搬出並刪除、留指標**;Glimmer 1.5 研究完成([docs/models/muse-glimmer-1.5-30b.md](models/muse-glimmer-1.5-30b.md):建議 `SB-Q6_K_XL` 24.8 GiB、b13728+、drafter 先關 — Metal bug #35393)。
+**待拍板**:是否下載 Glimmer 權重(~25 GB);P1 bench 時段。
 
 ---
 

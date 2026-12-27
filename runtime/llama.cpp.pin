@@ -1,0 +1,12 @@
+# llama.cpp source pin for runtime = "pinned" (bin/llama-runtime install builds exactly this).
+# Format: sha=<commit or tag>  flags=<extra cmake -D definitions, space separated>
+#
+# How to choose a sha: the newest master commit whose build number satisfies every model you
+# run (registry [runtimes.pinned].min_build) — check what a fix needs with
+#   gh api repos/ggml-org/llama.cpp/compare/<merge_sha>...<this sha> --jq .status   # must not be "behind"
+# and gate the upgrade like any other candidate (bench run/gate with --runtime pinned).
+# History:
+#   2026-12-27  b13368 (Homebrew 1.2.0) lacks Qwen4 DFlash2 tap #33695 and Glimmer 1.5 vision #35153
+#   2026-12-27  pinned to b13728 line (research: docs/models/muse-glimmer-1.5-30b.md)
+sha=master
+flags=

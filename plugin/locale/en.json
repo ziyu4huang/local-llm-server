@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Local LLM Server",
+    "description": "The local llm server as a managed DSH backend: a launchd-supervised llama.cpp fleet with a model registry — requests route by model, load on demand, release memory when idle — controlled from the DSH sidebar (per-model load/unload, live RAM and tok/s, idle policy, reload), the llama_server agent tool, the MCP server and the macOS menu bar app. Ships the gated benchmark loop that promotes a change only when it beats the ledgered baseline without regressing speed, cache reuse, quality or repetition.",
+    "detail": "https://github.com/ziyu4huang/local-llm-server#readme"
+  }
+}

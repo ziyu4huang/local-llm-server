@@ -1,0 +1,88 @@
+{
+  "name": "fa-on",
+  "ts": "2026-12-27T03:41:31.013Z",
+  "goal": "tg32k",
+  "signature": "--jinja -fa on --mmproj /Users/huangziyu/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on",
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "loadSec": 3,
+  "rssMB": 34605,
+  "rssAfterMB": 49984,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": "3",
+  "raw": {
+    "tg256": [
+      82.13912176851005,
+      82.06151395447999,
+      78.49085781581182
+    ],
+    "tg32k": [
+      75.6927444497182,
+      76.28867274762182,
+      74.80232385886121
+    ],
+    "pp8k": [
+      1168.9292996309086,
+      1337.6752410254205,
+      1329.107006230189
+    ],
+    "pp32k": [
+      1217.6216494783312,
+      1366.9563052187927,
+      1341.2864961585808
+    ],
+    "reuseMs": [
+      450.49,
+      456.045,
+      464.413
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      122.49488319258887,
+      106.08699175146089,
+      103.99749587184726
+    ]
+  },
+  "medians": {
+    "tg256": 82.06151395447999,
+    "tg32k": 75.6927444497182,
+    "pp8k": 1329.107006230189,
+    "pp32k": 1341.2864961585808,
+    "reuseMs": 456.045,
+    "reuseEvalN": 525,
+    "par2": 106.08699175146089,
+    "rssMB": 49984
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 \u00d7 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "modelAlias": "qwen4-gguf",
+  "runtime": "brew"
+}

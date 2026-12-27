@@ -1,24 +1,157 @@
-#!/usr/bin/env bash
-# CLI for the llama-srvd control port (same API the menu bar app and the DSH plugin use).
-#   llama-srvd status | start | stop | wake | pin on|off | reload | events [N] | log [N] | flags "<flags>"
-set -euo pipefail
-ctl="${LLAMA_SRVD_CONTROL:-http://127.0.0.1:1237}"
-log="${LLAMA_SRVD_LOG:-$HOME/Library/Logs/llama-srvd/server.log}"
-cmd="${1:-status}"; shift || true
-post() { curl -s -m 900 -X POST "$ctl/$1" ${2:+"$2"} | python3 -c 'import json,sys;d=json.load(sys.stdin);print({k:d.get(k) for k in ("state","hold","pinned","pid","rssMB","coldStartSec","idleMin","idleThresholdMin","memFreePct","tg","pp","lastCtxTokens","loadError")})'; }
-case "$cmd" in
-  status)  curl -s -m 5 "$ctl/status" ;;
-  start|stop|wake|reload) post "$cmd" ;;
-  pin)     curl -s -X POST "$ctl/pin" -d "{\"pinned\":$([ "${1:-on}" = on ] && echo true || echo false)}" >/dev/null && post start >/dev/null; curl -s "$ctl/status" | python3 -c 'import json,sys;d=json.load(sys.stdin);print({k:d.get(k) for k in ("state","hold","pinned","pid")})' ;;
-  events)  curl -s "$ctl/events?n=${1:-30}" | python3 -c 'import json,sys;[print(l) for l in json.load(sys.stdin)]' ;;
-  log)     tail -n "${1:-30}" "$log" ;;
-  flags)   conf="${LLAMA_SRVD_CONF:-$HOME/.config/llama-srvd/server.conf}"
-           cp "$conf" "$conf.bak.$(date +%Y%m%d-%H%M%S)"
-           python3 - "$conf" "$1" <<'PY'
-import re,sys
-p,flags=sys.argv[1],sys.argv[2]
-s=open(p).read(); s=re.sub(r'^EXTRA_FLAGS=.*$', 'EXTRA_FLAGS='+flags, s, flags=re.M); open(p,'w').write(s)
-PY
-           echo "EXTRA_FLAGS=$1 written; run 'llama-srvd reload' to apply" ;;
-  *) echo "usage: llama-srvd status|start|stop|wake|pin on|off|reload|events|log|flags"; exit 2 ;;
-esac
+#!/usr/bin/env node
+// llama-srvd — CLI for the local llm server control port (same API the menu bar, the DSH plugin
+// and the MCP server use).
+//
+//   llama-srvd status [model] [--json]     daemon + per-model state (RAM, tok/s, idle, flags)
+//   llama-srvd models                      the model registry with live state
+//   llama-srvd start [model]               clear a manual stop and load (default: the registry default)
+//   llama-srvd stop                        unload everything and hold (requests get 503 until start)
+//   llama-srvd wake [model]                load without changing the hold
+//   llama-srvd load <model> | unload <model>
+//   llama-srvd pin on|off                  keep loaded (never idle-unload)
+//   llama-srvd config IDLE_MIN=30 ...      idle policy (IDLE_MIN, IDLE_MIN_PRESSURED, MEM_FREE_PRESSURED_PCT, PRELOAD, MAX_RESIDENT_PRIMARY, EVICT_WAIT_SEC, HOLD, PINNED)
+//   llama-srvd reload                      re-read server.conf + registry.toml, restart loaded models
+//   llama-srvd flags <model> "<flags>"     set a model's extra llama-server flags (what bench promote does)
+//   llama-srvd events [N] | log [N] [model]
+//   llama-srvd runtime                     runtimes: resolved binaries, versions, build numbers
+//   llama-srvd doctor                      check node, binaries, model files, ports, launchd agent, registry
+//
+// Env: LLAMA_SRVD_CONTROL (default http://127.0.0.1:1237), SRVD_CONF / SRVD_REGISTRY for doctor.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CTL = (process.env.LLAMA_SRVD_CONTROL || `http://127.0.0.1:${process.env.SRVD_CONTROL_PORT || 1237}`).replace(/\/$/, '');
+const argv = process.argv.slice(2);
+const json_ = argv.includes('--json');
+const args = argv.filter((a) => a !== '--json');
+const [cmd, ...rest] = args;
+
+async function api(p, method = 'GET', body, timeoutMs = 900_000) {
+  const r = await fetch(`${CTL}${p}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  return { ok: r.ok, status: r.status, data };
+}
+function die(msg) { console.error(msg); process.exit(1); }
+async function need(p, method, body) {
+  try { const r = await api(p, method, body); if (!r.ok) die(`${method} ${p} -> ${r.status} ${JSON.stringify(r.data).slice(0, 400)}`); return r.data; }
+  catch (e) { die(`llama-srvd unreachable at ${CTL} (${String(e.message).slice(0, 120)}); install the launchd agent: bin/install.sh`); }
+}
+const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`;
+const pad = (s, n) => String(s ?? '').padEnd(n);
+
+function printStatus(s, one) {
+  const ws = one ? { [s.alias ?? 'model']: s } : s.workers ?? {};
+  if (!one) {
+    console.log(`llama-srvd ${s.version ?? '?'}  ${s.state}${s.hold && s.state !== 'ready' ? ' (stopped by you; requests get 503 until start)' : ''}${s.pinned ? ' · keep loaded' : ''}  default ${s.default ?? '-'}  active ${s.active ?? '-'}`);
+    console.log(`  conf ${s.conf?.confPath ?? '-'}  registry ${s.conf?.registryPath ?? '-'} (${s.conf?.registrySource ?? '?'})  mem free ${s.memFreePct ?? '?'}%`);
+    for (const w of s.registryWarnings ?? []) console.log(`  ⚠ registry: ${w}`);
+  }
+  for (const [alias, w] of Object.entries(ws)) {
+    const m = w.model ?? {};
+    const head = `${pad(alias, 22)} ${pad(w.state, 9)} ${pad(m.class ?? '', 8)} ${pad(w.state === 'ready' ? gb(w.rssMB) : '-', 9)} pid ${pad(w.pid || '-', 6)} port ${pad(w.port ?? '-', 5)} in-flight ${w.inFlight ?? 0}`;
+    console.log(head);
+    if (w.state === 'ready') console.log(`${' '.repeat(22)} gen ${w.tg ? `${w.tg.toFixed(0)} tok/s` : '-'} · prompt ${w.pp ? `${w.pp.toFixed(0)} tok/s` : '-'} · last ctx ${w.lastCtxTokens ?? '-'} · idle ${w.idleMin}/${w.idleThresholdMin} min · up ${Math.floor((w.upSec ?? 0) / 60)} min · cold start ${w.coldStartSec ?? '-'} s`);
+    else if (w.state === 'loading') console.log(`${' '.repeat(22)} loading…`);
+    else if (m.enabled === false) console.log(`${' '.repeat(22)} disabled in registry.toml (enabled = false)`);
+    else console.log(`${' '.repeat(22)} RAM released · wakes on the next request${w.loadError ? ` · ⚠ ${w.loadError}` : ''}`);
+    console.log(`${' '.repeat(22)} ${m.name ?? ''} · ${m.runtime ?? ''} · ctx ${m.ctx ?? '-'} · np ${m.parallel ?? '-'} · flags: ${(m.flags ?? []).join(' ') || '-'}${m.draft ? ` · draft ${m.draft.type}${m.draft.nMax != null ? ` n=${m.draft.nMax}` : ''}` : ''}${m.mmproj ? ' · mmproj' : ''}`);
+    if (m.invalid?.length) console.log(`${' '.repeat(22)} ⚠ invalid: ${m.invalid.join('; ')}`);
+  }
+}
+
+async function main() {
+  switch (cmd || 'status') {
+    case 'help': case '-h': case '--help': console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 18).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); return;
+    case 'status': { const s = await need(rest[0] ? `/status?model=${encodeURIComponent(rest[0])}` : '/status'); if (json_) return console.log(JSON.stringify(s, null, 2)); printStatus(s, !!rest[0]); return; }
+    case 'models': {
+      const s = await need('/status'); if (json_) return console.log(JSON.stringify(s.models, null, 2));
+      console.log(`${pad('ALIAS', 22)} ${pad('STATE', 9)} ${pad('CLASS', 8)} ${pad('RUNTIME', 8)} ${pad('CTX', 8)} ${pad('PORT', 5)} NAME`);
+      for (const m of s.models) console.log(`${pad(m.alias, 22)} ${pad(m.state, 9)} ${pad(m.class, 8)} ${pad(m.runtime, 8)} ${pad(m.ctx, 8)} ${pad(m.port ?? '-', 5)} ${m.name}${m.invalid?.length ? `  ⚠ ${m.invalid.join('; ')}` : ''}`);
+      if (!s.models.length) console.log('(registry empty)');
+      return;
+    }
+    case 'start': { const s = await need('/start', 'POST', rest[0] ? { model: rest[0] } : {}); printStatus(s); return; }
+    case 'stop': { const s = await need('/stop', 'POST', {}); printStatus(s); return; }
+    case 'wake': { const s = await need('/wake', 'POST', rest[0] ? { model: rest[0] } : {}); printStatus(s); return; }
+    case 'load': { if (!rest[0]) die('load <model>'); const s = await need('/load', 'POST', { model: rest[0] }); printStatus(s); return; }
+    case 'unload': { if (!rest[0]) die('unload <model>'); const s = await need('/unload', 'POST', { model: rest[0] }); printStatus(s); return; }
+    case 'pin': { const on = (rest[0] ?? 'on') === 'on'; const s = await need('/pin', 'POST', { pinned: on }); console.log(`pin ${on ? 'on (never idle-unload)' : 'off'}`); printStatus(s); return; }
+    case 'config': {
+      const body = {};
+      for (const kv of rest) { const i = kv.indexOf('='); if (i < 0) die(`config KEY=VALUE (got ${kv})`); const k = kv.slice(0, i).toUpperCase(); let v = kv.slice(i + 1); if (v === 'true') v = true; else if (v === 'false') v = false; body[k] = v; }
+      if (!Object.keys(body).length) die('config KEY=VALUE ...');
+      const s = await need('/config', 'POST', body); console.log(`config ${Object.entries(body).map(([k, v]) => `${k}=${v}`).join(' ')}`); printStatus(s);
+      return;
+    }
+    case 'reload': { const s = await need('/reload', 'POST', {}); printStatus(s); return; }
+    case 'flags': { if (rest.length < 2) die('flags <model> "<flags>"'); const s = await need('/flags', 'POST', { model: rest[0], flags: rest.slice(1).join(' ') }); const ch = s.flagsChanged; console.log(`${ch.alias}: flags <- "${ch.flags.join(' ')}" (backup ${path.basename(ch.backup)}); daemon reloaded`); printStatus(s, false); return; }
+    case 'events': { const lines = await need(`/events?n=${rest[0] ?? 40}`); console.log(lines.join('\n')); return; }
+    case 'log': { const n = Number(rest[0] ?? 30); const s = await need('/status'); const alias = rest[1] ?? s.active ?? s.default; const w = s.workers?.[alias]; const file = w ? path.join(s.conf.logDir, `server-${alias}.log`) : die('no active model'); console.log(tail(file, n).join('\n')); return; }
+    case 'runtime': {
+      const s = await need('/status');
+      for (const [name, r] of Object.entries(s.runtimes ?? {})) {
+        let v = '(missing)';
+        try { v = execFileSync(r.path, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000 }).trim().split('\n')[0]; } catch (e) { v = `cannot run: ${String(e.message).split('\n')[0]}`; }
+        console.log(`${pad(name, 10)} ${pad(r.kind, 5)} ${r.path}\n${''.padEnd(10)} ${v}${r.minBuild ? `  (requires build >= ${r.minBuild})` : ''}`);
+      }
+      return;
+    }
+    case 'doctor': return doctor();
+    default: die(`unknown command "${cmd}"; llama-srvd help`);
+  }
+}
+function tail(file, n) { try { return fs.readFileSync(file, 'utf8').trimEnd().split('\n').slice(-n); } catch { return [`(no log at ${file})`]; } }
+
+async function doctor() {
+  const out = [];
+  const check = (name, ok, detail = '') => { out.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`); return ok; };
+  let bad = 0;
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  if (!check('node >= 18', nodeMajor >= 18, process.versions.node)) bad++;
+  let s = null; try { s = (await api('/health', 'GET', undefined, 3000)).ok ? await (await api('/status')).data : null; } catch { s = null; }
+  if (!check('daemon control port', !!s, CTL)) bad++;
+  if (process.platform === 'darwin') {
+    try { const o = execFileSync('launchctl', ['print', `gui/${os.userInfo().uid}/local.llama-srvd`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); check('launchd agent local.llama-srvd', /state = running/.test(o), (o.match(/state = \S+/) || [''])[0]); } catch { check('launchd agent local.llama-srvd', false, 'not loaded (bin/install.sh)'); bad++; }
+  }
+  const { loadRegistry, registryPath, runtimeInfo } = await import('../srvd/registry.mjs');
+  const { loadConf, confPath } = await import('../srvd/conf.mjs');
+  const conf = loadConf(); const reg = loadRegistry(registryPath(), { conf });
+  if (!check('server.conf present', fs.existsSync(confPath()), confPath())) bad++;
+  if (!check('registry source', reg.source === 'file', reg.file ?? 'legacy keys in server.conf (write a registry.toml)')) bad++;
+  for (const w of reg.warnings) out.push(`WARN registry: ${w}`);
+  for (const m of reg.models) {
+    if (m.invalid.length) { check(`model ${m.alias}`, false, m.invalid.join('; ')); bad++; continue; }
+    if (!m.enabled) { out.push(`SKIP model ${m.alias} (disabled)`); continue; }
+    const present = fs.existsSync(m.path);
+    if (!check(`model ${m.alias} file`, present, m.path)) bad++;
+    else if (!check(`model ${m.alias} file size`, fs.statSync(m.path).size > 1e6, `${(fs.statSync(m.path).size / 2 ** 30).toFixed(2)} GB`)) bad++;
+    if (m.mmproj && !check(`model ${m.alias} mmproj`, fs.existsSync(m.mmproj), m.mmproj)) bad++;
+    if (m.draft?.path && !check(`model ${m.alias} draft`, fs.existsSync(m.draft.path), m.draft.path)) bad++;
+  }
+  for (const [name, r] of Object.entries(reg.runtimes)) {
+    const info = runtimeInfo(r.path);
+    const ok = !info.error && (!r.minBuild || (info.build ?? 0) >= r.minBuild);
+    const users = reg.models.filter((m) => m.runtime === name);
+    const needed = users.some((m) => m.enabled && !m.invalid.length);
+    const detail = info.error ? info.error : `${info.version} build ${info.build}${r.minBuild ? ` (>= ${r.minBuild})` : ''}${users.length ? ` — used by ${users.map((m) => `${m.alias}${m.enabled ? '' : ' (disabled)'}`).join(', ')}` : ''}`;
+    if (ok) { if (!check(`runtime ${name}`, true, detail)) bad++; }
+    else if (needed) { if (!check(`runtime ${name}`, false, detail)) bad++; }
+    else out.push(`WARN runtime ${name}: ${detail} (not installed; bin/llama-runtime install)`);
+  }
+  if (s) {
+    for (const m of s.models) if (m.invalid?.length) { check(`live model ${m.alias}`, false, m.invalid.join('; ')); bad++; }
+    for (const w of Object.values(s.workers ?? {})) if (w.loadError) out.push(`WARN ${w.alias}: ${w.loadError}`);
+    const cli = path.join(os.homedir(), '.local/bin/llama-srvd');
+    if (!check('CLI on PATH (~/.local/bin/llama-srvd)', fs.existsSync(cli))) bad++;
+  }
+  console.log(out.join('\n'));
+  console.log(bad ? `DOCTOR: ${bad} problem(s)` : 'DOCTOR: all checks passed');
+  process.exit(bad ? 1 : 0);
+}
+
+main().catch((e) => die(String(e?.stack || e)));
