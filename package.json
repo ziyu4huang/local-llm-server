@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test 'tests/**/*.test.mjs'",
     "check": "node --check srvd/srvd.mjs && node --check srvd/router.mjs && node --check srvd/registry.mjs && node --check srvd/conf.mjs && node --check srvd/toml.mjs && node --check bin/llama-srvd && node --check bin/mcp-server.mjs && node --check bench/bench.mjs && node --check plugin/index.js && node --check plugin/client.js && node --check tools/lint-lessons.mjs",
     "daemon": "node srvd/srvd.mjs",
     "mcp": "node bin/mcp-server.mjs",
