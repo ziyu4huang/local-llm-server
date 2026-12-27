@@ -72,11 +72,11 @@ test('load guard: what counts as busy, how a window is folded, and that only cle
   assert.deepEqual(procs.map((p) => p.comm), ['OrbStack Helper', 'llama-server', 'clang', 'Safari']);
   assert.equal(B.otherCpu(procs), 153, 'clang + Safari only');
   assert.equal(B.otherCpu([]), 0);
-  const a = aggregateLoad([snap(), snap({ docker: true, orb: 113, other: 420, win: 31, load1: 5.8 }), snap({ orb: 30 })]);
+  const a = aggregateLoad([snap(), snap({ docker: true, orb: 113, other: 420, win: 55, load1: 5.8 }), snap({ orb: 30 })]);
   assert.equal(a.samples, 3); assert.equal(a.busy, true); assert.equal(a.maxOrb, 113); assert.equal(a.maxOther, 420); assert.equal(a.maxLoad1, 5.8);
-  assert.deepEqual(a.reasons, ['docker run', 'orbstack 113%', 'other cpu 420%', 'gui (WindowServer 31%)']);
+  assert.deepEqual(a.reasons, ['docker run', 'orbstack 113%', 'other cpu 420%', 'gui (WindowServer 55%)']);
   assert.equal(aggregateLoad([]).busy, false); assert.equal(aggregateLoad([null, undefined]).samples, 0);
-  assert.match(fmtLoad(a), /^BUSY \(docker run, orbstack 113%, other cpu 420%, gui \(WindowServer 31%\)\)$/);
+  assert.match(fmtLoad(a), /^BUSY \(docker run, orbstack 113%, other cpu 420%, gui \(WindowServer 55%\)\)$/);
   assert.match(fmtLoad(aggregateLoad([snap()])), /^clean \(orb <=0%, other cpu <=0%, load <=1\)$/);
   assert.equal(fmtLoad(null), 'no samples');
   // five reps, 1-3 clean, 4-5 measured under load: medians come from the clean reps only
