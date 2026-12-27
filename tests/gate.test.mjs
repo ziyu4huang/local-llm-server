@@ -1,7 +1,7 @@
 // gate.test.mjs — the promotion rules as pure functions (no server involved).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gate, confirmGate, median, verifyTolerance, MIN_REPS } from '../bench/bench.mjs';
+import { gate, confirmGate, median, verifyTolerance, MIN_REPS, isContaminated } from '../bench/bench.mjs';
 
 // candidate: goal +9.8%, every guard within -2%..+10%, same quality and repetition
 const MED = { tg256: 90, tg32k: 72, pp8k: 1300, pp32k: 1300, reuseMs: 460, par2: 110, rssMB: 50000 };
@@ -70,6 +70,13 @@ test('gate/verify: a run measured under load is INVALID on either side (the load
   assert.equal(gate(run(), base()).verdict, 'PASS', 'runs without a load record (pre-sampler) are still gateable');
   assert.equal(gate(run(), base()).clean.cand, null, 'and their clean-rep count is unknown, not zero');
   const clean = { busy: false, reasons: [], samples: 20, maxOrb: 0, maxLoad1: 1 };
+  // 5 reps of which 3 clean and 2 busy: still a measurement (medians need >= 3 clean reps), busy reps on record
+  const mostly = run({ cleanReps: [0, 1, 2], load: { perRep: [clean, clean, clean, busy, busy], busyReps: [4, 5], cleanReps: [0, 1, 2], contaminated: false } });
+  assert.equal(MIN_REPS, 3);
+  assert.equal(gate(mostly, base()).verdict, 'PASS');
+  assert.equal(verifyTolerance(run(), mostly).verdict !== 'INVALID', true, 'a baseline with 3 clean of 5 reps is a reference');
+  assert.equal(gate(run({ cleanReps: [0, 1], load: { perRep: [clean, clean, busy], busyReps: [3], cleanReps: [0, 1], contaminated: true } }), base()).verdict, 'INVALID', '2 clean reps is below the minimum');
+  assert.equal(isContaminated([0, 1, 2]), false); assert.equal(isContaminated([0, 1]), true); assert.equal(isContaminated([]), true); assert.equal(isContaminated(undefined), true);
   assert.equal(gate(run({ cleanReps: [0, 1, 2], load: { perRep: [clean, clean, clean], busyReps: [], contaminated: false, cleanReps: [0, 1, 2] } }), base()).verdict, 'PASS');
   assert.equal(verifyTolerance(contaminated(), base()).verdict, 'INVALID');
   assert.equal(verifyTolerance(run(), contaminated({ name: 'base' })).verdict, 'INVALID');

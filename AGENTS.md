@@ -29,7 +29,9 @@ Speed changes go through a gated benchmark; nothing is promoted on a hunch or a 
    GPU/CPU load first (OrbStack, other sessions); single-shot timings drift ±8 % on this desktop.
    Wait for a quiet machine instead of measuring through the noise (`bench/when-quiet.sh <bench
    command>`: three consecutive quiet checks a minute apart, then run). The hold is released in
-   a `finally`, so a failed run cannot leave production on 503.
+   a `finally`, so a failed run cannot leave production on 503. The run itself samples the load every
+   2 s: reps measured under load are dropped from the median and stay on record; a run with fewer than
+   `MIN_REPS` clean reps is `INVALID` (3 clean of 5 is fine — this is a desktop someone is using).
 4. **Runtime upgrades are candidates too.** A new llama.cpp (brew or `bin/llama-runtime install`)
    is gated with `--runtime <name>` before any model switches to it. `runtime/llama.cpp.pin` only
    advances on PASS. Homebrew ships the last *release*; fixes on master need the pinned build.

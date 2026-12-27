@@ -228,6 +228,8 @@ export function aggregateLoad(samples) {
  const reasons = new Set(); for (const s of ss.filter(isBusy)) { if (s.docker) reasons.add('docker run'); if (s.download) reasons.add('download'); if ((s.orb ?? 0) >= BUSY.orbstackCpu) reasons.add(`orbstack ${s.orb}%`); if ((s.load1 ?? 0) >= BUSY.load1) reasons.add(`load ${s.load1}`); }
  return { samples: ss.length, busy: ss.some(isBusy), maxOrb: Math.max(0, ...ss.map((s) => s.orb ?? 0)), maxLoad1: Math.max(0, ...ss.map((s) => s.load1 ?? 0)), reasons: [...reasons] };
 }
+/** A run is contaminated when fewer than MIN_REPS reps were measured on a quiet machine (busy reps are dropped from the median). */
+export const isContaminated = (cleanReps) => (cleanReps?.length ?? 0) < MIN_REPS;
 export const fmtLoad = (a) => !a?.samples ? 'no samples' : a.busy ? `BUSY (${a.reasons.join(', ')})` : `clean (orb <=${a.maxOrb}%, load <=${a.maxLoad1})`;
 /** Sample the load every 2 s while a measurement runs; `since(mark)` folds the samples after `mark`. */
 function startLoadSampler() {
@@ -334,8 +336,11 @@ async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepP
     const rssAfter = rssMB(srv.child.pid);
     const draftLine = srv.out().split('\n').findLast?.((l) => /draft acceptance|n_draft|acceptance/i.test(l)) ?? null;
     const perRep = raw.load ?? []; const busyReps = perRep.map((l, i) => (isBusy(l) ? i + 1 : 0)).filter(Boolean);
-    const load = { perRep, busyReps, contaminated: busyReps.length > 0, cleanReps: cleanReps ?? [] };
-    console.log(`load during run: ${busyReps.length ? `CONTAMINATED — rep ${busyReps.join(', ')} measured under load (${perRep.filter((l) => l?.busy).map(fmtLoad).join('; ')}); medians use the ${cleanReps.length} clean rep(s)` : 'clean'} (medians need >= ${MIN_REPS} clean reps for a verdict)`);
+    const nClean = cleanReps?.length ?? 0;
+    // Medians rest on >= MIN_REPS clean reps; busy reps are dropped from the median and stay on record.
+    // A run with fewer clean reps than that is contaminated (INVALID on either side of gate/verify).
+    const load = { perRep, busyReps, cleanReps: cleanReps ?? [], contaminated: isContaminated(cleanReps) };
+    console.log(`load during run: ${busyReps.length ? `rep ${busyReps.join(', ')} measured under load (${perRep.filter((l) => isBusy(l)).map(fmtLoad).join('; ')}); medians use the ${nClean} clean rep(s)` : 'clean'} — ${load.contaminated ? `CONTAMINATED (< ${MIN_REPS} clean reps: not a verdict)` : `accepted (>= ${MIN_REPS} clean reps)`}`);
     const result = {
       name, ts: new Date().toISOString(), goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
       signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
@@ -493,7 +498,7 @@ export function canaryVerdict(base, m) {
 export function canaryDecision(base, m) {
   const busyReps = (m.load ?? []).map((l, i) => (isBusy(l) ? i + 1 : 0)).filter(Boolean);
   const { dTg, dRe, verdict: measured } = canaryVerdict(base, m);
-  return { dTg, dRe, busyReps, verdict: m.cleanReps && m.cleanReps.length === 0 ? 'busy' : measured };
+  return { dTg, dRe, busyReps, verdict: (m.cleanReps?.length ?? 3) < 2 ? 'busy' : measured };   // fewer than 2 clean of 3: inconclusive
 }
 async function cmdCanary(args) {
   const { opt } = parseOpts(args, {});
