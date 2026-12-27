@@ -1,0 +1,406 @@
+{
+  "name": "base-glimmer-15-30b",
+  "ts": "2026-12-27T12:02:26.207Z",
+  "goal": null,
+  "modelAlias": "glimmer-15-30b",
+  "runtime": "brew",
+  "signature": "-fa on --jinja -ngl 999 -ngld 999",
+  "flags": "-fa on --jinja -ngl 999 -ngld 999",
+  "extra": "",
+  "draft": null,
+  "mmproj": false,
+  "ctx": "262144",
+  "np": "2",
+  "model": "Muse-Glimmer-1.5-30B-SB-Q6_K_XL.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": null,
+  "steady": {
+    "reached": true,
+    "sec": 393,
+    "firstTg": 21.332623775094508,
+    "lastTg": 14.501141798359031,
+    "curve": [
+      {
+        "t": 48475,
+        "tg": 21.332623775094508
+      },
+      {
+        "t": 99535,
+        "tg": 20.081207776095358
+      },
+      {
+        "t": 183358,
+        "tg": 12.222670970942577
+      },
+      {
+        "t": 253809,
+        "tg": 14.574320013943478
+      },
+      {
+        "t": 322438,
+        "tg": 14.93875155670407
+      },
+      {
+        "t": 393151,
+        "tg": 14.501141798359031
+      }
+    ]
+  },
+  "loadSec": 4.1,
+  "rssMB": 28751,
+  "rssAfterMB": 34416,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 131072, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      14.92161412776085,
+      14.874995785417859,
+      14.120717850780228,
+      15.429072523357043,
+      15.493255117710763
+    ],
+    "tg32k": [
+      13.895257548598664,
+      13.65017513174694,
+      14.128933779127975,
+      14.145129135876282,
+      14.479358056808826
+    ],
+    "pp8k": [
+      431.60813378455606,
+      430.58631346257226,
+      434.5960816807123,
+      440.6582387233133,
+      443.46649970442036
+    ],
+    "pp32k": [
+      415.5301795003916,
+      404.13741699845013,
+      412.8519770226758,
+      422.7847121097187,
+      432.712744561666
+    ],
+    "reuseMs": [
+      227.029,
+      229.527,
+      229.814,
+      220.658,
+      209.163
+    ],
+    "reuseEvalN": [
+      19,
+      19,
+      19,
+      19,
+      19
+    ],
+    "par2": [
+      21.851739670960296,
+      21.562104889520022,
+      22.419957222049717,
+      22.641969270155982,
+      22.949323241243917
+    ],
+    "load": [
+      {
+        "samples": 64,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 5.5,
+        "maxOther": 373,
+        "maxWin": 48,
+        "reasons": []
+      },
+      {
+        "samples": 65,
+        "busy": true,
+        "maxOrb": 2,
+        "maxLoad1": 5.23,
+        "maxOther": 465,
+        "maxWin": 47,
+        "reasons": [
+          "other cpu 462%",
+          "other cpu 465%"
+        ]
+      },
+      {
+        "samples": 63,
+        "busy": true,
+        "maxOrb": 3,
+        "maxLoad1": 4.37,
+        "maxOther": 502,
+        "maxWin": 46,
+        "reasons": [
+          "other cpu 446%",
+          "other cpu 502%"
+        ]
+      },
+      {
+        "samples": 62,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 4.85,
+        "maxOther": 440,
+        "maxWin": 47,
+        "reasons": [
+          "other cpu 440%"
+        ]
+      },
+      {
+        "samples": 61,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 4.65,
+        "maxOther": 326,
+        "maxWin": 47,
+        "reasons": []
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 15.493255117710763,
+    "tg32k": 14.479358056808826,
+    "pp8k": 443.46649970442036,
+    "pp32k": 432.712744561666,
+    "reuseMs": 227.029,
+    "reuseEvalN": 19,
+    "par2": 22.949323241243917
+  },
+  "cleanReps": [
+    0,
+    4
+  ],
+  "load": {
+    "perRep": [
+      {
+        "samples": 64,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 5.5,
+        "maxOther": 373,
+        "maxWin": 48,
+        "reasons": []
+      },
+      {
+        "samples": 65,
+        "busy": true,
+        "maxOrb": 2,
+        "maxLoad1": 5.23,
+        "maxOther": 465,
+        "maxWin": 47,
+        "reasons": [
+          "other cpu 462%",
+          "other cpu 465%"
+        ]
+      },
+      {
+        "samples": 63,
+        "busy": true,
+        "maxOrb": 3,
+        "maxLoad1": 4.37,
+        "maxOther": 502,
+        "maxWin": 46,
+        "reasons": [
+          "other cpu 446%",
+          "other cpu 502%"
+        ]
+      },
+      {
+        "samples": 62,
+        "busy": true,
+        "maxOrb": 0,
+        "maxLoad1": 4.85,
+        "maxOther": 440,
+        "maxWin": 47,
+        "reasons": [
+          "other cpu 440%"
+        ]
+      },
+      {
+        "samples": 61,
+        "busy": false,
+        "maxOrb": 2,
+        "maxLoad1": 4.65,
+        "maxOther": 326,
+        "maxWin": 47,
+        "reasons": []
+      }
+    ],
+    "busyReps": [
+      2,
+      3,
+      4
+    ],
+    "cleanReps": [
+      0,
+      4
+    ],
+    "contaminated": true
+  },
+  "quality": {
+    "score": 0,
+    "n": 30,
+    "fails": [
+      {
+        "q": "What is 17*23? Reply with the number only.",
+        "want": "391",
+        "got": ""
+      },
+      {
+        "q": "What is 128/8? Reply with the number only.",
+        "want": "16",
+        "got": ""
+      },
+      {
+        "q": "What is 238*47? Reply with the number only.",
+        "want": "11186",
+        "got": ""
+      },
+      {
+        "q": "What is 2^10? Reply with the number only.",
+        "want": "1024",
+        "got": ""
+      },
+      {
+        "q": "Reply with the single word: pineapple",
+        "want": "pineapple",
+        "got": ""
+      },
+      {
+        "q": "Return this JSON object exactly, compact, no spaces, nothing else: {\"a\":1,\"b\":2}",
+        "want": "{\"a\":1,\"b\":2}",
+        "got": ""
+      },
+      {
+        "q": "How many letters are in the word strawberry? Number only.",
+        "want": "10",
+        "got": ""
+      },
+      {
+        "q": "What is the capital of Australia? One word.",
+        "want": "canberra",
+        "got": ""
+      },
+      {
+        "q": "Sort these numbers ascending, comma-separated, no spaces: 5, 3, 9, 1",
+        "want": "1,3,5,9",
+        "got": ""
+      },
+      {
+        "q": "What does Python's len([1,2,3]) return? Number only.",
+        "want": "3",
+        "got": ""
+      },
+      {
+        "q": "Reverse the string 'abcdef' and reply with the result only.",
+        "want": "fedcba",
+        "got": ""
+      },
+      {
+        "q": "What is 15% of 200? Number only.",
+        "want": "30",
+        "got": ""
+      },
+      {
+        "q": "Which is larger: 0.7 or 0.65? Reply with the number only.",
+        "want": "0.7",
+        "got": ""
+      },
+      {
+        "q": "Translate 'good morning' to French. One word.",
+        "want": "bonjour",
+        "got": ""
+      },
+      {
+        "q": "Reply with the 5th word of: 'the quick brown fox jumps over the lazy dog'",
+        "want": "jumps",
+        "got": ""
+      },
+      {
+        "q": "What is 9 squared? Number only.",
+        "want": "81",
+        "got": ""
+      },
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": ""
+      },
+      {
+        "q": "What is the chemical symbol for gold? One word.",
+        "want": "au",
+        "got": ""
+      },
+      {
+        "q": "How many days are in a leap year? Number only.",
+        "want": "366",
+        "got": ""
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": ""
+      },
+      {
+        "q": "What is the Unix epoch timestamp of 1970-01-01T00:00:00Z? Number only.",
+        "want": "0",
+        "got": ""
+      },
+      {
+        "q": "Convert 72 hours to days. Number only.",
+        "want": "3",
+        "got": ""
+      },
+      {
+        "q": "What is the next number in the sequence 2, 4, 8, 16? Number only.",
+        "want": "32",
+        "got": ""
+      },
+      {
+        "q": "Reply with exactly: backend-ok",
+        "want": "backend-ok",
+        "got": ""
+      },
+      {
+        "q": "Which HTTP status code means 'Not Found'? Number only.",
+        "want": "404",
+        "got": ""
+      },
+      {
+        "q": "In IPv4, how many bits is an address? Number only.",
+        "want": "32",
+        "got": ""
+      },
+      {
+        "q": "What is the square root of 144? Number only.",
+        "want": "12",
+        "got": ""
+      },
+      {
+        "q": "Count the vowels in the word 'education'. Number only.",
+        "want": "5",
+        "got": ""
+      },
+      {
+        "q": "What is 1000 - 777? Number only.",
+        "want": "223",
+        "got": ""
+      },
+      {
+        "q": "Which planet is known as the Red Planet? One word.",
+        "want": "mars",
+        "got": ""
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 0,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null
+}

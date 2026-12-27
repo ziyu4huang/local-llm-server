@@ -178,14 +178,15 @@ export async function repetition(port) {
 export const median = (a) => { const s = [...a].filter((x) => typeof x === 'number').sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 
 // ---------- candidate resolution (registry + overrides) ----------
-function parseOpts(args, defaults) {
+export function parseOpts(args, defaults) {
   const opt = { ...defaults }; const pos = [];
   const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md', 'json', 'schedule', 'unschedule', 'force', 'update', 'allow-busy', 'no-steady']);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
     const k = a.slice(2);
-    if (BOOL.has(k)) opt[k.replace(/-(\w)/g, (_, c) => c)] = true; else { opt[k.replace(/-(\w)/g, (_, c) => c)] = args[++i]; }
+    const key = k.replace(/-(\w)/g, (_, c) => c.toUpperCase());   // --reasoning-effort -> reasoningEffort (it was lower-cased: --no-mmproj/--no-draft/--reasoning-effort were silently ignored)
+    if (BOOL.has(k)) opt[key] = true; else opt[key] = args[++i];
   }
   return { opt, pos };
 }
@@ -664,7 +665,7 @@ export function compareResults(a, b) {
     { label: 'draft/mmproj', a: `${a.draft?.type ?? '-'} / ${a.mmproj ? 'yes' : 'no'}`, b: `${b.draft?.type ?? '-'} / ${b.mmproj ? 'yes' : 'no'}` },
   ];
   for (const k of [...SPEED, 'reuseMs']) rows.push({ label: k, a: a.medians[k], b: b.medians[k], delta: pct(a.medians[k], b.medians[k]), lower: LOWER_BETTER.has(k) });
-  rows.push({ label: 'rss_mb', a: a.medians.rssMB, b: b.medians.rssMB, delta: pct(a.medians.rssMB, b.medians.rssMB), lower: true });
+  rows.push({ label: 'rss_mb', a: a.rssMB, b: b.rssMB, delta: pct(a.rssMB, b.rssMB), lower: true });   // rss is a top-level field, not a median
   rows.push({ label: 'load_s', a: a.loadSec, b: b.loadSec, delta: pct(a.loadSec, b.loadSec), lower: true });
   rows.push({ label: 'quality', a: `${Math.round(a.quality.score * a.quality.n)}/${a.quality.n}`, b: `${Math.round(b.quality.score * b.quality.n)}/${b.quality.n}` });
   rows.push({ label: 'repetition_dup', a: a.repetition.dup, b: b.repetition.dup, lower: true });

@@ -10,7 +10,7 @@ import path from 'node:path';
 const LEDGER = fs.mkdtempSync(path.join(os.tmpdir(), 'lls-baseline-'));
 process.env.LLAMA_LEDGER_DIR = LEDGER;
 const B = await import('../bench/bench.mjs');
-const { gate, verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians, otherCpu, parsePs, isSteady, STEADY } = B;
+const { gate, verifyTolerance, compareResults, canaryBusy, parseOpts, canaryVerdict, canaryDecision, canaryPlist, normalizeResult, resolveRef, MIN_REPS, isBusy, aggregateLoad, fmtLoad, cleanMedians, otherCpu, parsePs, isSteady, STEADY } = B;
 
 const MED = { tg256: 82, tg32k: 72, pp8k: 1320, pp32k: 1341, reuseMs: 450, par2: 108, rssMB: 50000 };
 const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
@@ -162,4 +162,12 @@ test('steady state: the plateau needs minSec of pre-heat AND a stable tail; gate
   assert.equal(gate(res(), steadyRun({ name: 'base' })).verdict, 'INVALID');
   assert.equal(verifyTolerance(steadyRun(), base()).verdict, 'INVALID');
   assert.equal(gate(steadyRun(), steadyRun({ name: 'base' })).verdict, 'NEUTRAL', 'both steady: comparable (a verdict, no gain)');
+});
+
+test('parseOpts: kebab-case options map to camelCase keys for both value and boolean options (they were silently lower-cased)', () => {
+  const { opt, pos } = parseOpts(['base-x', '--model', 'm', '--reps', '5', '--reasoning-effort', 'low', '--no-mmproj', '--no-steady', '--allow-busy', '--port', '2246'], { reps: 3, port: 2246, goal: null });
+  assert.deepEqual(pos, ['base-x']);
+  assert.equal(opt.model, 'm'); assert.equal(opt.reps, '5'); assert.equal(opt.reasoningEffort, 'low'); assert.equal(opt.port, '2246');
+  assert.equal(opt.noMmproj, true); assert.equal(opt.noSteady, true); assert.equal(opt.allowBusy, true);
+  assert.equal('reasoningeffort' in opt, false); assert.equal('nommproj' in opt, false);
 });

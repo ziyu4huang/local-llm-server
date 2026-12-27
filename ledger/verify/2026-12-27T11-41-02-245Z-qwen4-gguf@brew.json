@@ -1,0 +1,377 @@
+{
+  "name": "verify-qwen4-gguf",
+  "ts": "2026-12-27T11:41:02.245Z",
+  "goal": null,
+  "modelAlias": "qwen4-gguf",
+  "runtime": "brew",
+  "signature": "--jinja -fa on --mmproj /Users/huangziyu/Models/local-llm-server/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "flags": "--jinja -fa on",
+  "extra": "",
+  "draft": null,
+  "mmproj": true,
+  "ctx": "524288",
+  "np": "2",
+  "model": "Qwen4-35B-A3B-Q4_K_M.gguf",
+  "serverVersion": "1.2.0",
+  "serverBuild": 13368,
+  "serverBin": "/opt/homebrew/bin/llama-server",
+  "reasoningEffort": null,
+  "steady": {
+    "reached": true,
+    "sec": 208,
+    "firstTg": 95.84738173622988,
+    "lastTg": 81.89025441132715,
+    "curve": [
+      {
+        "t": 10836,
+        "tg": 95.84738173622988
+      },
+      {
+        "t": 21139,
+        "tg": 99.57848030195544
+      },
+      {
+        "t": 31383,
+        "tg": 100.10753486810025
+      },
+      {
+        "t": 41680,
+        "tg": 99.5838504782069
+      },
+      {
+        "t": 51934,
+        "tg": 100.00855400632996
+      },
+      {
+        "t": 62311,
+        "tg": 98.8265434764338
+      },
+      {
+        "t": 72627,
+        "tg": 99.41292923937351
+      },
+      {
+        "t": 83424,
+        "tg": 94.97360327994078
+      },
+      {
+        "t": 94326,
+        "tg": 94.04233964471116
+      },
+      {
+        "t": 105665,
+        "tg": 90.42707833999219
+      },
+      {
+        "t": 117160,
+        "tg": 89.1976423572138
+      },
+      {
+        "t": 129063,
+        "tg": 86.15157624540821
+      },
+      {
+        "t": 142160,
+        "tg": 78.27883886542054
+      },
+      {
+        "t": 155701,
+        "tg": 75.73696957654077
+      },
+      {
+        "t": 169330,
+        "tg": 75.23928187746058
+      },
+      {
+        "t": 182434,
+        "tg": 78.260059324644
+      },
+      {
+        "t": 195221,
+        "tg": 80.20922454693941
+      },
+      {
+        "t": 207746,
+        "tg": 81.89025441132715
+      }
+    ]
+  },
+  "loadSec": 5.1,
+  "rssMB": 34288,
+  "rssAfterMB": 50383,
+  "info": [
+    "srv    load_model: initializing, n_slots = 2, n_ctx_slot = 262144, kv_unified = 'false'"
+  ],
+  "reps": 5,
+  "raw": {
+    "tg256": [
+      86.92999067633237,
+      85.94276346765233,
+      86.46110623425264,
+      86.17790837767554,
+      86.1467278094475
+    ],
+    "tg32k": [
+      81.55101719703079,
+      80.33454454723766,
+      81.50514105663265,
+      81.6751672899603,
+      81.38192248994217
+    ],
+    "pp8k": [
+      1322.5223465422785,
+      1367.535291770234,
+      1366.7191560382048,
+      1361.6098278041,
+      1361.4178744343458
+    ],
+    "pp32k": [
+      1374.9561612257176,
+      1386.813276263755,
+      1382.6418146900598,
+      1375.9816476883288,
+      1370.8749522294136
+    ],
+    "reuseMs": [
+      435.588,
+      438.283,
+      450.251,
+      448.373,
+      442.748
+    ],
+    "reuseEvalN": [
+      525,
+      525,
+      525,
+      525,
+      525
+    ],
+    "par2": [
+      118.72118586578702,
+      116.73276934480913,
+      118.06188864693941,
+      116.35408922245466,
+      117.22269001901702
+    ],
+    "load": [
+      {
+        "samples": 17,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 5.47,
+        "maxOther": 329,
+        "maxWin": 52,
+        "reasons": [
+          "gui (WindowServer 52%)"
+        ]
+      },
+      {
+        "samples": 17,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 5.76,
+        "maxOther": 415,
+        "maxWin": 42,
+        "reasons": [
+          "other cpu 415%"
+        ]
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 5.68,
+        "maxOther": 337,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 5.76,
+        "maxOther": 291,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 5.37,
+        "maxOther": 384,
+        "maxWin": 46,
+        "reasons": []
+      }
+    ]
+  },
+  "medians": {
+    "tg256": 86.17790837767554,
+    "tg32k": 81.50514105663265,
+    "pp8k": 1361.6098278041,
+    "pp32k": 1375.9816476883288,
+    "reuseMs": 448.373,
+    "reuseEvalN": 525,
+    "par2": 117.22269001901702
+  },
+  "cleanReps": [
+    2,
+    3,
+    4
+  ],
+  "load": {
+    "perRep": [
+      {
+        "samples": 17,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 5.47,
+        "maxOther": 329,
+        "maxWin": 52,
+        "reasons": [
+          "gui (WindowServer 52%)"
+        ]
+      },
+      {
+        "samples": 17,
+        "busy": true,
+        "maxOrb": 1,
+        "maxLoad1": 5.76,
+        "maxOther": 415,
+        "maxWin": 42,
+        "reasons": [
+          "other cpu 415%"
+        ]
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 1,
+        "maxLoad1": 5.68,
+        "maxOther": 337,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 5.76,
+        "maxOther": 291,
+        "maxWin": 41,
+        "reasons": []
+      },
+      {
+        "samples": 17,
+        "busy": false,
+        "maxOrb": 0,
+        "maxLoad1": 5.37,
+        "maxOther": 384,
+        "maxWin": 46,
+        "reasons": []
+      }
+    ],
+    "busyReps": [
+      1,
+      2
+    ],
+    "cleanReps": [
+      2,
+      3,
+      4
+    ],
+    "contaminated": false
+  },
+  "quality": {
+    "score": 0.9333333333333333,
+    "n": 30,
+    "fails": [
+      {
+        "q": "Is 91 a prime number? Answer yes or no.",
+        "want": "no",
+        "got": "**No.**\n\n91 = 7 × 13, so it is not a prime number."
+      },
+      {
+        "q": "Write the CSS declaration to make text bold, as 'property: value', nothing else.",
+        "want": "font-weight: bold",
+        "got": "font-weight: bold;"
+      }
+    ]
+  },
+  "repetition": {
+    "lines": 50,
+    "dup": 0,
+    "maxRun": 1
+  },
+  "draftLine": null,
+  "verify": {
+    "verdict": "CONSISTENT",
+    "tol": {
+      "speed": 0.08,
+      "reuse": 0.15,
+      "rss": 0.05,
+      "qualityTasks": 1
+    },
+    "rows": [
+      {
+        "metric": "tg256",
+        "base": 85.85783424118172,
+        "run": 86.17790837767554,
+        "delta": 0.003727954930643845,
+        "ok": true
+      },
+      {
+        "metric": "tg32k",
+        "base": 80.19437859420199,
+        "run": 81.50514105663265,
+        "delta": 0.016344817247894067,
+        "ok": true
+      },
+      {
+        "metric": "pp8k",
+        "base": 1357.210369944002,
+        "run": 1361.6098278041,
+        "delta": 0.003241544536886719,
+        "ok": true
+      },
+      {
+        "metric": "pp32k",
+        "base": 1370.3103911124174,
+        "run": 1375.9816476883288,
+        "delta": 0.004138665672167554,
+        "ok": true
+      },
+      {
+        "metric": "par2",
+        "base": 116.99284178995767,
+        "run": 117.22269001901702,
+        "delta": 0.0019646349771724786,
+        "ok": true
+      }
+    ],
+    "reuse": {
+      "base": 437.152,
+      "run": 448.373,
+      "delta": 0.02566841739257742,
+      "ok": true
+    },
+    "quality": {
+      "base": 28,
+      "run": 28,
+      "n": 30,
+      "ok": true
+    },
+    "memory": {
+      "base": 34601,
+      "run": 34288,
+      "delta": -0.009045981330019364,
+      "ok": true
+    },
+    "reps": {
+      "base": 5,
+      "run": 5,
+      "ok": true
+    }
+  },
+  "baseline": "/Users/huangziyu/proj/local-llm-server/ledger/baseline/qwen4-gguf@brew.json"
+}

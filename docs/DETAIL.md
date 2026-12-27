@@ -128,6 +128,11 @@ promote an idea twice), `ledger/runs/*.json` (raw), `ledger/baseline/<alias>@<ru
 
 ### Results so far (M5 Max 128 GB, Qwen4-35B-A3B Q4_K_M, llama.cpp 1.2.0 b13368)
 
+> 2026-12-27 corrections to the early ledger: every pre-steady-state row mixes thermal states (the GPU
+> throttles ~15 % after ~2 min; see §5), and the `no-mmproj` row is **invalid** — `parseOpts` lower-cased
+> option keys, so `--no-mmproj` was ignored and that candidate ran *with* the mmproj (L026; fixed, tested).
+> The steady-state baseline is the reference now: tg256 85.9 / pp32k 1370 / reuse 437 ms (verified CONSISTENT).
+
 | candidate | verdict | evidence |
 |---|---|---|
 | `-fa on` | **PROMOTED** | tg256 70.4 → 82.1 (+16.5 %), pp +4 %, guards green; llama-bench +13 % at 262K depth |
