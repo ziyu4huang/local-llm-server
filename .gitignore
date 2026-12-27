@@ -4,3 +4,9 @@ _builds/
 *.log
 .DS_Store
 server-*.log
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+app/src-tauri/icons/android/
+app/src-tauri/icons/ios/

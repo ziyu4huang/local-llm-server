@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Local LLM Server</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main id="app">
+      <header>
+        <h1>Local LLM Server</h1>
+        <div id="daemon-badge" class="badge">connecting…</div>
+        <div class="spacer"></div>
+        <button id="btn-reload" class="ghost" title="Re-read server.conf and registry.toml">Reload</button>
+        <button id="btn-pin" class="ghost">Pin</button>
+        <button id="btn-stop" class="ghost">Stop &amp; release</button>
+      </header>
+      <div id="canary-banner" class="banner hidden"></div>
+      <div id="prereq-banner" class="banner warn hidden"></div>
+      <section>
+        <h2>Models</h2>
+        <table id="models">
+          <thead><tr><th>model</th><th>state</th><th>RAM</th><th>speed</th><th>ctx</th><th>flags</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+      <section>
+        <h2>Setup <small>(privileged steps need your explicit authorization)</small></h2>
+        <div id="prereqs" class="grid"></div>
+        <div class="row">
+          <button id="btn-install">Install / upgrade server</button>
+          <button id="btn-canary">Schedule daily canary</button>
+          <button id="btn-doctor">Run doctor</button>
+          <button id="btn-log">Open daemon log</button>
+        </div>
+        <div class="row">
+          <button id="btn-remove" class="danger">Remove server (launchd)</button>
+          <button id="btn-unschedule" class="danger">Unschedule canary</button>
+        </div>
+        <pre id="setup-out"></pre>
+      </section>
+      <section>
+        <h2>Daemon log <small>(last 60 lines)</small></h2>
+        <pre id="log"></pre>
+      </section>
+    </main>
+    <dialog id="authorize">
+      <form method="dialog">
+        <h3>Authorize this change?</h3>
+        <p id="authorize-text"></p>
+        <p class="small">This runs commands on your Mac: installs/unloads a launchd agent in your name, writes under <code>~/.local/opt/local-llm-server</code>, <code>~/.config/llama-srvd</code>, <code>~/Library/LaunchAgents</code>.</p>
+        <menu>
+          <button value="cancel">Cancel</button>
+          <button value="ok" class="danger">Authorize and run</button>
+        </menu>
+      </form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

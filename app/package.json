@@ -1,0 +1,23 @@
+{
+  "name": "local-llm-server-app",
+  "private": true,
+  "version": "0.2.1",
+  "type": "module",
+  "description": "Local LLM Server \u2014 macOS app (Tauri): status, per-model control, setup with explicit authorization for the privileged steps",
+  "scripts": {
+    "dev": "vite --port 5017 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "app:build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
+    "@tauri-apps/plugin-opener": "2.7.3"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^5.2.2",
+    "vite": "^5.3.1"
+  }
+}
