@@ -95,18 +95,24 @@ Both files are re-read by `llama-srvd reload`; a model's `flags` are written onl
 ## The tuning loop
 
 ```bash
-node bench/bench.mjs baseline prod            # once per model@runtime: record the baseline (ledger/baseline/<alias>@<runtime>.json)
+bench/when-quiet.sh node bench/bench.mjs baseline prod --reps 5   # only on a quiet machine; once per model@runtime (ledger/baseline/<alias>@<runtime>.json)
+bench/when-quiet.sh node bench/bench.mjs verify-baseline          # re-measure the baseline's exact config: CONSISTENT, or DRIFT (re-record)
 node bench/bench.mjs run my-candidate --flags "--jinja -fa on -ub 512" --goal tg256
 node bench/bench.mjs gate ledger/runs/<ts>-my-candidate.json --confirm ledger/runs/<ts2>-my-candidate.json
 node bench/bench.mjs promote ledger/runs/<ts>-my-candidate.json --confirm ledger/runs/<ts2>-….json   # PASS only
-node bench/bench.mjs canary                   # ~2 min: tg256 + cache reuse vs baseline -> ledger/canary.tsv, exit 1 on REGRESSION
+node bench/bench.mjs compare qwen4-gguf@brew glimmer-15-30b@brew [--md]   # side by side, B+ / B− per metric (a table, not a verdict)
+node bench/bench.mjs canary                   # ~2 min: tg256 + cache reuse vs baseline -> ledger/canary.tsv (+ a REGRESSION row in runs.tsv)
+node bench/bench.mjs canary --schedule        # daily launchd job local.llama-canary at 04:30; skips itself while the daemon is busy
 ```
 
 Rules (`bench/gate`): goal metric ≥ +5 %, every other speed metric ≥ −2 %, cache reuse ≤ +10 %,
-quality probe not below baseline, repetition not worse — and a second independent run must pass too
-when given. The daemon is held (all models unloaded) for the duration; nothing else touches the GPU.
+quality probe not below baseline, repetition not worse, **≥ 3 reps on both sides** (fewer is
+`INVALID`, never a verdict) — and a second independent run must pass too when given. The daemon is
+held (all models unloaded) for the duration (released in a `finally`); nothing else touches the GPU.
 Results: [ledger/runs.tsv](ledger/runs.tsv). Research and verdicts so far: [docs/DETAIL.md](docs/DETAIL.md),
 [docs/research-speedups.md](docs/research-speedups.md), [docs/models/](docs/models/).
+The baseline itself is re-checked with `verify-baseline` (drift in either direction → re-record); the
+daily canary surfaces a silent slowdown as a ⚠️ in the menu bar (48 h) and a `REGRESSION` ledger row.
 
 Current production baseline (M5 Max 128 GB, Qwen4-35B-A3B Q4_K_M, llama.cpp 1.2.0 b13368, `--jinja -fa on`):
 tg256 **82.1 t/s**, tg32k 75.7 t/s, pp32k 1341 t/s, reuse 456 ms, quality 28/30, RSS 49.9 GB.
@@ -117,7 +123,7 @@ Decode falls with real KV depth (77 → 50 t/s from 0 → 262K ctx): shorter age
 ```
 srvd/        daemon: conf.mjs (settings) · toml.mjs + registry.mjs (models) · router.mjs (public port) · srvd.mjs
 plugin/      DSH plugin (host + browser halves, cordis patch, locale)
-bench/       bench.mjs — run / baseline / gate / promote / canary / ledger
+bench/       bench.mjs — run / baseline / verify-baseline / compare / gate / promote / canary (--schedule) / ledger · when-quiet.sh
 bin/         bootstrap.sh · install.sh · llama-srvd (CLI) · llama-runtime · mcp-server.mjs · build-bar.sh
 bar/         llama-bar (Swift/AppKit menu bar app)
 config/      server.conf.default · registry.toml · launchd plist template
@@ -133,6 +139,6 @@ edit, how a candidate becomes production, where every lesson is recorded).
 ## Status
 
 Working, in daily use: daemon + routing + registry, menu bar, DSH plugin (v0.2.0, `models`/`load`/`unload`),
-CLI, MCP server, bench gate, 40 tests, CI. **Deferred by decision**: the next benchmark round (DFlash2
+CLI, MCP server, bench gate + verify-baseline + compare + daily canary, 48 tests, CI. **Deferred by decision**: the next benchmark round (DFlash2
 drafter, llama.cpp runtime upgrade, UD quants) waits for an explicit go; Glimmer 1.5 is registered but
 its weights are not downloaded (~25 GB). Plan, status and open items: [docs/ROADMAP-zh-TW.md](docs/ROADMAP-zh-TW.md).

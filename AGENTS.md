@@ -22,9 +22,14 @@ Speed changes go through a gated benchmark; nothing is promoted on a hunch or a 
    goal ≥ +5 %, every other speed metric ≥ −2 %, cache reuse ≤ +10 %, quality probe not below
    baseline, repetition not worse; with `--confirm`, the second independent run must pass too.
    The agent's own report is never the verdict. NEUTRAL and FAIL go to the ledger like PASS does.
+   Medians rest on **≥ 3 reps on both sides** (`MIN_REPS`); fewer is `INVALID` — not a verdict,
+   never ledgered, never promoted. Repeating a run (`--confirm`) is still required for a promote.
 3. **Never benchmark on a busy machine or a loaded production model.** `bench run` holds the
    daemon (all models unloaded) for its duration. Check `llama-srvd status` and `ps` for other
    GPU/CPU load first (OrbStack, other sessions); single-shot timings drift ±8 % on this desktop.
+   Wait for a quiet machine instead of measuring through the noise (`bench/when-quiet.sh <bench
+   command>`: three consecutive quiet checks a minute apart, then run). The hold is released in
+   a `finally`, so a failed run cannot leave production on 503.
 4. **Runtime upgrades are candidates too.** A new llama.cpp (brew or `bin/llama-runtime install`)
    is gated with `--runtime <name>` before any model switches to it. `runtime/llama.cpp.pin` only
    advances on PASS. Homebrew ships the last *release*; fixes on master need the pinned build.
@@ -37,6 +42,12 @@ Speed changes go through a gated benchmark; nothing is promoted on a hunch or a 
    root cause → landing) and, when it is a trap others will hit, a row in
    [docs/pitfalls.md](docs/pitfalls.md). `npm run lint:lessons` must stay clean (no `open` rows at
    commit time). File cross-workspace traps in DSH knowledge (`dsh_knowledge add`).
+8. **The baseline is a measured object, not a constant.** `bench verify-baseline` re-measures the
+   baseline's exact config; `DRIFT` in *either* direction (too slow flatters candidates, too fast
+   buries them) means re-record (`--update`) — after an OS or llama.cpp update, before a bench day.
+   Cross-model choices (`bench compare a b`) get a table, not a verdict: that decision is a person's.
+   The daily canary (`bench canary --schedule`) skips itself while the daemon is busy; a
+   `REGRESSION` row in `runs.tsv` and a ⚠️ in the menu bar (48 h) are how a silent slowdown surfaces.
 
 ## Changing things
 
@@ -49,6 +60,8 @@ Speed changes go through a gated benchmark; nothing is promoted on a hunch or a 
 | change the daemon/router | edit `srvd/*`, add a test in `tests/` (fake llama-server), run `npm test` | all green; `bin/bootstrap.sh --selftest` on the Mac |
 | change the plugin | edit `plugin/*` | `npm run check`; relink the profile and recompose in DSH; look at the sidebar panel |
 | touch the bench | keep `gate()` pure and covered by `tests/gate.test.mjs` | `npm test` |
+| compare two runs or two models | `node bench/bench.mjs compare <run|alias@runtime> <run|alias@runtime> [--md]` | read the B+ / B− column; cross-model decisions are not gated |
+| re-check the baseline | `node bench/bench.mjs verify-baseline [alias@runtime] [--update]` (quiet machine!) | `VERIFY: CONSISTENT`; DRIFT → re-record with `baseline <name> --reps 5` |
 
 ## Operating the server (for agents)
 

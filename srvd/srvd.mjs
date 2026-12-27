@@ -28,12 +28,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { loadConf, confPath, writeConfKeys, num, VERSION, confWarnings } from './conf.mjs';
 import { loadRegistry, registryPath, resolveRuntime, serverArgsFor, verifySha, setModelFlagsText } from './registry.mjs';
 import { createPublicServer } from './router.mjs';
 
 const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const HERE = path.dirname(fileURLToPath(import.meta.url));   // srvd/ -> <repo>/ledger is the default canary ledger location
 
 function httpGetJson(port, urlPath, timeoutMs = 2000) {
   return new Promise((resolve) => {
@@ -206,6 +207,7 @@ export function createDaemon({ conf = loadConf(), registry = loadRegistry(regist
     const m = w.model;
     return {
       alias: w.alias, state: w.state, port: w.port, pid: w.pid, rssMB: w.state === 'ready' ? await rssOf(w.pid) : 0,
+      serverLog: w.serverLog,
       coldStartSec: w.coldStartSec, loadedAt: w.loadedAt || null, upSec: w.loadedAt ? Math.round((Date.now() - w.loadedAt) / 1000) : 0,
       inFlight: w.inFlight, idleMin: +idleMin.toFixed(1), idleThresholdMin: idleThresholdMin(w), idleMinSetting: m.idleMin >= 0 ? m.idleMin : num(D.conf.IDLE_MIN, 30),
       unloadCount: w.unloadCount, lastUnload: w.lastUnload, loadError: w.loadError, ...lastSpeeds(w),
@@ -227,11 +229,28 @@ export function createDaemon({ conf = loadConf(), registry = loadRegistry(regist
     return la?.alias || D.registry.default;
   };
   const stateOf = (alias) => { const w = D.workers.get(alias); return !w ? 'unknown' : !w.model.enabled ? 'disabled' : w.model.invalid.length ? 'invalid' : w.state; };
+  // The last canary verdict (ledger/canary.tsv, written by bench.mjs canary) so the menu bar and the
+  // sidebar can show a regression without reading the ledger themselves. Cached by mtime.
+  const CANARY_TSV = process.env.LLAMA_LEDGER_DIR ? path.join(process.env.LLAMA_LEDGER_DIR, 'canary.tsv') : path.resolve(HERE, '..', 'ledger', 'canary.tsv');
+  let canaryCache = { mtimeMs: -1, row: null };
+  function canaryStatus() {
+    try {
+      const st = fs.statSync(CANARY_TSV);
+      if (st.mtimeMs !== canaryCache.mtimeMs) {
+        const lines = fs.readFileSync(CANARY_TSV, 'utf8').trim().split('\n');
+        const head = lines[0].split('\t'); const last = lines.at(-1).split('\t');
+        canaryCache = { mtimeMs: st.mtimeMs, row: lines.length > 1 ? Object.fromEntries(head.map((k, i) => [k, last[i] ?? ''])) : null };
+      }
+      const r = canaryCache.row; if (!r) return null;
+      return { ...r, tg256: +r.tg256 || null, tg256Base: +r.tg256_base || null, reuseMs: +r.reuse_ms || null, reuseMsBase: +r.reuse_ms_base || null, ageH: +((Date.now() - Date.parse(r.ts)) / 3600e3).toFixed(1) };
+    } catch { return null; }
+  }
   async function status() {
     const workers = {};
     for (const w of D.workers.values()) workers[w.alias] = await workerStatus(w);
     const act = workers[activeAlias()] || null;
     const { model: _m, ...top } = act || {};
+    const actModel = D.registry.models.find((m) => m.alias === (act?.alias ?? D.registry.default));
     const runtimes = {}; for (const [k, r] of Object.entries(D.registry.runtimes)) runtimes[k] = { kind: r.kind, path: r.path, minBuild: r.minBuild };
     return {
       version: VERSION, schemaVersion: 1,
@@ -241,7 +260,10 @@ export function createDaemon({ conf = loadConf(), registry = loadRegistry(regist
       memFreePct: D.memFreePct,
       models: D.registry.models.map((m) => ({ alias: m.alias, name: m.name, class: m.klass, enabled: m.enabled, state: stateOf(m.alias), runtime: m.runtime, ctx: Number(m.ctx), invalid: m.invalid, port: m.port, draft: m.draft?.type ?? null })),
       workers, runtimes, registryWarnings: D.registry.warnings,
+      canary: canaryStatus(),
       conf: {
+        // compat keys for the menu bar app (bar/main.swift Conf): the active model's identity and knobs
+        alias: act?.alias ?? D.registry.default, serverLog: act?.serverLog ?? path.join(D.conf.LOG_DIR, `server-${D.registry.default}.log`), extraFlags: (actModel?.flags ?? []).join(' '), ctx: String(actModel?.ctx ?? ''),
         idleMin: num(D.conf.IDLE_MIN, 30), idleMinPressured: num(D.conf.IDLE_MIN_PRESSURED, 5), memFreePressuredPct: num(D.conf.MEM_FREE_PRESSURED_PCT, 25),
         maxResidentPrimary: num(D.conf.MAX_RESIDENT_PRIMARY, 1), evictWaitSec: num(D.conf.EVICT_WAIT_SEC, 120), preload: D.conf.PRELOAD, coldStartTimeoutSec: num(D.conf.COLD_START_TIMEOUT_SEC, 600),
         listenPort: Number(publicPort ?? D.conf.LISTEN_PORT), controlPort: Number(controlPort ?? D.conf.CONTROL_PORT), upstreamPort: Number(D.conf.UPSTREAM_PORT),

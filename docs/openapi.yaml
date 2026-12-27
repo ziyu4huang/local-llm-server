@@ -148,5 +148,20 @@ components:
         workers: { type: object, additionalProperties: { $ref: '#/components/schemas/Worker' } }
         runtimes: { type: object, additionalProperties: { type: object, properties: { kind: { type: string }, path: { type: string }, minBuild: { type: integer } } } }
         registryWarnings: { type: array, items: { type: string } }
-        conf: { type: object }
+        canary:
+          type: [object, 'null']
+          description: Tail of ledger/canary.tsv (written by `bench canary`); null until the first canary ran.
+          properties:
+            ts: { type: string }
+            model: { type: string }
+            runtime: { type: string }
+            tg256: { type: [number, 'null'] }
+            tg256_base: { type: [number, 'null'] }
+            reuse_ms: { type: [number, 'null'] }
+            reuse_ms_base: { type: [number, 'null'] }
+            verdict: { type: string, enum: [ok, REGRESSION] }
+            ageH: { type: number }
+        conf:
+          type: object
+          description: Live settings; also carries the active model's alias/serverLog/extraFlags/ctx for the menu bar app.
         daemonUpSec: { type: integer }

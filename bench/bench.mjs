@@ -6,20 +6,26 @@
 //   node bench.mjs gate <run.json> [--base <baseline.json>] [--confirm <run2.json>] [--min-gain 0.05] [--max-regress 0.02] [--quality-tol 0]
 //   node bench.mjs promote <run.json> [--confirm <run2.json>]        # gate -> POST /flags -> ledger -> advance baseline
 //   node bench.mjs baseline <name> [...]                              # run, then record it as the baseline for model@runtime
+//   node bench.mjs verify-baseline [<alias>@<runtime>] [--update] [--tol 0.08]   # re-measure the baseline's exact config; CONSISTENT or DRIFT
+//   node bench.mjs compare <a> <b> [--md]                             # side by side: run.json | baseline path | <alias>@<runtime>
 //   node bench.mjs canary [--model <alias>]                           # ~2 min regression check against the baseline (ledger/canary.tsv)
+//   node bench.mjs canary --schedule [--hour 4 --minute 30] | --unschedule   # the daily launchd job (local.llama-canary)
 //   node bench.mjs ledger [--md]
 //
 // Fairness contract (what makes two runs comparable):
 //   * the production daemon is put on hold (all models unloaded) for the duration, so the bench
 //     owns the GPU and RAM; it is released (HOLD=false) afterwards
 //   * identical model file, deterministic seeded prompts (per metric + rep), temperature 0, thinking off
-//   * one warm-up request per instance, `--reps` repetitions per metric, medians are compared
+//   * one warm-up request per instance, `--reps` repetitions per metric (default 3, the minimum
+//     for a verdict: fewer reps is INVALID, never PASS/NEUTRAL/FAIL — K0087), medians are compared
 //   * a candidate is promoted only if: goal metric gains >= --min-gain, no other speed metric
 //     regresses more than --max-regress, the 30-task exact-answer quality probe does not drop
 //     below baseline minus --quality-tol, the repetition probe does not get worse — and, when a
 //     second independent run is given (--confirm), that run passes too. Everything is ledgered.
-// Baselines live in ledger/baseline/<model>@<runtime>.json; every run in ledger/runs/.
+// Baselines live in ledger/baseline/<model>@<runtime>.json; every run in ledger/runs/; verify-baseline
+// reports in ledger/verify/; the canary in ledger/canary.tsv (and a REGRESSION row in runs.tsv).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,7 +40,10 @@ const RUNS = path.join(LEDGER_DIR, 'runs');
 const LEDGER = path.join(LEDGER_DIR, 'runs.tsv');
 const CANARY = path.join(LEDGER_DIR, 'canary.tsv');
 const BASELINE_DIR = path.join(LEDGER_DIR, 'baseline');
+const VERIFY_DIR = path.join(LEDGER_DIR, 'verify');
 const baselineFile = (alias, runtime) => path.join(BASELINE_DIR, `${alias}@${runtime}.json`);
+export const MIN_REPS = 3;   // medians of >= 3 reps are the smallest unit a verdict is allowed to rest on
+export const CANARY_LABEL = 'local.llama-canary';
 
 // ---------- deterministic corpus ----------
 const WORDS = ('system design logic signal clock reset register address data memory cache controller state machine ' +
@@ -158,7 +167,7 @@ export const median = (a) => { const s = [...a].filter((x) => typeof x === 'numb
 // ---------- candidate resolution (registry + overrides) ----------
 function parseOpts(args, defaults) {
   const opt = { ...defaults }; const pos = [];
-  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md']);
+  const BOOL = new Set(['no-mmproj', 'keep-prod', 'no-draft', 'md', 'json', 'schedule', 'unschedule', 'force', 'update']);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
@@ -257,32 +266,41 @@ async function measureCanary(port, name) {
 }
 
 // ---------- run / baseline ----------
+/** Measure one candidate end to end (hold production, start a bench server, warm up, reps, quality,
+ *  repetition, release production) and write ledger/runs/<ts>-<name>.json. Returns { file, result }. */
+async function measureCandidate(c, { name, reps, goal = null, port = 2246, keepProd = false }) {
+  fs.mkdirSync(RUNS, { recursive: true }); fs.mkdirSync(BASELINE_DIR, { recursive: true }); fs.mkdirSync(VERIFY_DIR, { recursive: true });
+  const prod = keepProd ? { ctl: Number(c.conf.CONTROL_PORT), held: false } : await holdProduction(c.conf);
+  let srv;
+  try {
+    srv = await startBenchServer(c, port);
+    await warmUp(port, name);
+    const { raw, medians } = await measureFull(port, name, reps);
+    const q = await quality(port); console.log(`quality ${q.score * q.n}/${q.n}`);
+    const rep = await repetition(port); console.log(`repetition: ${rep.lines} lines, ${rep.dup} duplicates, max run ${rep.maxRun}`);
+    const rssAfter = rssMB(srv.child.pid);
+    const draftLine = srv.out().split('\n').findLast?.((l) => /draft acceptance|n_draft|acceptance/i.test(l)) ?? null;
+    const result = {
+      name, ts: new Date().toISOString(), goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
+      signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
+      model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin,
+      loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(reps), raw, medians, quality: q, repetition: rep, draftLine,
+    };
+    const file = path.join(RUNS, `${result.ts.replace(/[:.]/g, '-')}-${name}.json`);
+    fs.writeFileSync(file, JSON.stringify(result, null, 2));
+    console.log(`result -> ${file}`);
+    console.log(JSON.stringify(result.medians));
+    return { file, result };
+  } finally {
+    await srv?.stop();
+    if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false }); // back to auto-wake (unloaded until a request arrives)
+  }
+}
 async function cmdRun(args, { asBaseline = false } = {}) {
-  const { opt, pos } = parseOpts(args, { reps: 2, port: 2246, goal: null });
+  const { opt, pos } = parseOpts(args, { reps: MIN_REPS, port: 2246, goal: null });
   const name = pos[0]; if (!name) throw new Error(`${asBaseline ? 'baseline' : 'run'} <name> required`);
   const c = resolveCandidate(opt);
-  const port = Number(opt.port);
-  fs.mkdirSync(RUNS, { recursive: true }); fs.mkdirSync(BASELINE_DIR, { recursive: true });
-  const prod = opt.keepProd ? { ctl: Number(c.conf.CONTROL_PORT), held: false } : await holdProduction(c.conf);
-  const srv = await startBenchServer(c, port);
-  await warmUp(port, name);
-  const { raw, medians } = await measureFull(port, name, Number(opt.reps));
-  const q = await quality(port); console.log(`quality ${q.score * q.n}/${q.n}`);
-  const rep = await repetition(port); console.log(`repetition: ${rep.lines} lines, ${rep.dup} duplicates, max run ${rep.maxRun}`);
-  const rssAfter = rssMB(srv.child.pid);
-  const draftLine = srv.out().split('\n').findLast?.((l) => /draft acceptance|n_draft|acceptance/i.test(l)) ?? null;
-  await srv.stop();
-  if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false }); // back to auto-wake (unloaded until a request arrives)
-  const result = {
-    name, ts: new Date().toISOString(), goal: opt.goal, modelAlias: c.mm.alias, runtime: c.runtimeName,
-    signature: flagSignature(srv.argv), flags: c.flags.join(' '), extra: c.extra.join(' '), draft: c.draft, mmproj: !!c.mmproj, ctx: c.mm.ctx, np: c.mm.parallel,
-    model: path.basename(c.mm.path), serverVersion: srv.info.version, serverBuild: srv.info.build, serverBin: srv.bin,
-    loadSec: srv.loadSec, rssMB: srv.rss, rssAfterMB: rssAfter, info: srv.infoLines, reps: Number(opt.reps), raw, medians, quality: q, repetition: rep, draftLine,
-  };
-  const file = path.join(RUNS, `${result.ts.replace(/[:.]/g, '-')}-${name}.json`);
-  fs.writeFileSync(file, JSON.stringify(result, null, 2));
-  console.log(`result -> ${file}`);
-  console.log(JSON.stringify(result.medians));
+  const { file, result } = await measureCandidate(c, { name, reps: opt.reps, goal: opt.goal, port: Number(opt.port), keepProd: opt.keepProd });
   if (asBaseline) recordBaseline(result, file);
   return file;
 }
@@ -297,6 +315,9 @@ export const SPEED = ['tg256', 'tg32k', 'pp8k', 'pp32k', 'par2'];  // higher is 
 export function gate(res, base, o = {}) {
   const minGain = o.minGain ?? 0.05, maxRegress = o.maxRegress ?? 0.02, qualityTol = o.qualityTol ?? 0;
   const goal = o.goal || res.goal || 'tg256';
+  // Fewer than MIN_REPS reps on either side is not a verdict (medians of 2 numbers are noise): INVALID, never ledgered.
+  const reps = { base: base.reps ?? null, cand: res.reps ?? null, ok: (res.reps ?? 0) >= MIN_REPS && (base.reps ?? 0) >= MIN_REPS };
+  if (!reps.ok) return { verdict: 'INVALID', goal, rows: [], reps, reason: `reps < ${MIN_REPS} (candidate ${res.reps ?? '?'}, baseline ${base.reps ?? '?'}): rerun with --reps ${MIN_REPS} or more` };
   // pass = no guard violated (the goal row is informational: a missed gain is NEUTRAL, not FAIL)
   const rows = []; let pass = true;
   for (const k of SPEED) {
@@ -314,21 +335,24 @@ export function gate(res, base, o = {}) {
   ms.ok = goal === 'rss' ? ms.delta <= -Math.min(minGain, 0.03) : true;   // memory is a goal or neutral, never a guard
   const gained = rows.find((r) => r.role === 'goal')?.delta >= minGain || (goal === 'reuse' && ru.delta <= -minGain) || (goal === 'rss' && ms.delta <= -0.03);
   const verdict = !pass ? 'FAIL' : gained ? 'PASS' : 'NEUTRAL';
-  return { verdict, goal, rows, reuse: ru, quality: qr, repetition: rr, memory: ms };
+  return { verdict, goal, rows, reuse: ru, quality: qr, repetition: rr, memory: ms, reps };
 }
 /** Two independent runs must both pass (noise control); returns the combined verdict + both gate results. */
 export function confirmGate(g1, g2) {
+  if (g1.verdict === 'INVALID' || g2?.verdict === 'INVALID') return { verdict: 'INVALID', confirmed: g2, reason: g1.reason ?? g2?.reason };
   if (!g2) return { verdict: g1.verdict, confirmed: null };
   const verdict = g1.verdict === 'PASS' && g2.verdict === 'PASS' ? 'PASS' : g1.verdict === 'FAIL' || g2.verdict === 'FAIL' ? 'FAIL' : 'NEUTRAL';
   return { verdict, confirmed: g2 };
 }
 function printGate(res, base, g, cg) {
   console.log(`candidate ${res.name} (${res.modelAlias}@${res.runtime})  vs  baseline ${base.name} (${base.modelAlias ?? '?'}@${base.runtime ?? 'brew'})  goal: ${g.goal}`);
+  if (cg.verdict === 'INVALID') { console.log(`  ${cg.reason}`); console.log('VERDICT: INVALID (nothing ledgered)'); return; }
   for (const r of g.rows) console.log(`  ${r.ok ? 'ok ' : 'BAD'} ${r.metric.padEnd(7)} ${(r.role === 'goal' ? 'goal  ' : 'guard ')} ${r.base?.toFixed(1)} -> ${r.cand?.toFixed(1)}  (${(r.delta * 100).toFixed(1)}%)`);
   console.log(`  ${g.reuse.ok ? 'ok ' : 'BAD'} reuse   ms ${g.reuse.base?.toFixed(0)} -> ${g.reuse.cand?.toFixed(0)} (${(g.reuse.delta * 100).toFixed(1)}%)`);
   console.log(`  ${g.quality.ok ? 'ok ' : 'BAD'} quality ${(g.quality.base * base.quality.n).toFixed(0)}/${base.quality.n} -> ${(g.quality.cand * res.quality.n).toFixed(0)}/${res.quality.n}`);
   console.log(`  ${g.repetition.ok ? 'ok ' : 'BAD'} repetition dup ${g.repetition.base} -> ${g.repetition.cand}`);
   console.log(`  ${g.memory.ok ? 'ok ' : '   '} rss ${g.memory.base} -> ${g.memory.cand} MB (${(g.memory.delta * 100).toFixed(1)}%)`);
+  console.log(`  reps ${g.reps?.cand ?? '?'} vs baseline ${g.reps?.base ?? '?'}`);
   if (cg.confirmed) console.log(`  confirmation run: ${cg.confirmed.verdict}`);
   console.log(`VERDICT: ${cg.verdict}`);
 }
@@ -341,11 +365,12 @@ function defaultBaseline(res) { return baselineFile(res.modelAlias ?? 'qwen4-ggu
 function ledgerRow(res, g, promoted, note) {
   if (!fs.existsSync(LEDGER)) fs.writeFileSync(LEDGER, 'ts\tname\tmodel\truntime\tgoal\tverdict\tpromoted\ttg256\tpp8k\tpp32k\treuse_ms\tpar2\tquality\trss_mb\tload_s\tnp\tmmproj\tflags\tnote\n');
   const f = (x) => x == null ? '' : (typeof x === 'number' ? (Number.isInteger(x) ? x : x.toFixed(1)) : x);
-  fs.appendFileSync(LEDGER, [res.ts, res.name, res.modelAlias ?? '', res.runtime ?? '', g?.goal || res.goal || '', g?.verdict || '', promoted ? 'yes' : 'no', f(res.medians.tg256), f(res.medians.pp8k), f(res.medians.pp32k), f(res.medians.reuseMs), f(res.medians.par2), `${res.quality.score * res.quality.n}/${res.quality.n}`, res.medians.rssMB, res.loadSec, res.np, res.mmproj ? 'yes' : 'no', (res.flags ?? '').replace(/\t/g, ' '), note || ''].join('\t') + '\n');
+  const q = res.quality ? `${res.quality.score * res.quality.n}/${res.quality.n}` : '';
+  fs.appendFileSync(LEDGER, [res.ts, res.name, res.modelAlias ?? '', res.runtime ?? '', g?.goal || res.goal || '', g?.verdict || '', promoted ? 'yes' : 'no', f(res.medians?.tg256), f(res.medians?.pp8k), f(res.medians?.pp32k), f(res.medians?.reuseMs), f(res.medians?.par2), q, f(res.medians?.rssMB), f(res.loadSec), res.np ?? '', res.mmproj ? 'yes' : 'no', (res.flags ?? '').replace(/\t/g, ' '), note || ''].join('\t') + '\n');
 }
 async function cmdGate(args) {
   const file = args[0]; if (!file) throw new Error('gate <run.json>');
-  const res = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const res = normalizeResult(JSON.parse(fs.readFileSync(file, 'utf8')));
   const baseFile = args.includes('--base') ? args[args.indexOf('--base') + 1] : defaultBaseline(res);
   if (!fs.existsSync(baseFile)) throw new Error(`no baseline at ${baseFile} — run: node bench.mjs baseline <name> (same model@runtime)`);
   const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
@@ -355,12 +380,13 @@ async function cmdGate(args) {
   if (args.includes('--confirm')) { const r2 = JSON.parse(fs.readFileSync(args[args.indexOf('--confirm') + 1], 'utf8')); g2 = gate(r2, base, o); }
   const cg = confirmGate(g, g2);
   printGate(res, base, g, cg);
+  if (cg.verdict === 'INVALID') process.exit(2);
   if (!args.includes('--no-ledger')) ledgerRow(res, { ...g, verdict: cg.verdict }, false, o.note || (g2 ? `confirmed=${g2.verdict}` : ''));
   if (args.includes('--json')) console.log(JSON.stringify({ gate: g, confirm: g2, verdict: cg.verdict }));
   return cg;
 }
 async function cmdPromote(args) {
-  const file = args[0]; const res = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const file = args[0]; const res = normalizeResult(JSON.parse(fs.readFileSync(file, 'utf8')));
   const baseFile = args.includes('--base') ? args[args.indexOf('--base') + 1] : defaultBaseline(res);
   const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
   const o = gateOpts(args);
@@ -369,6 +395,7 @@ async function cmdPromote(args) {
   if (args.includes('--confirm')) { const r2 = JSON.parse(fs.readFileSync(args[args.indexOf('--confirm') + 1], 'utf8')); g2 = gate(r2, base, o); }
   const cg = confirmGate(g, g2);
   printGate(res, base, g, cg);
+  if (cg.verdict === 'INVALID') { console.log('refusing to promote: INVALID'); process.exit(2); }
   if (res.extra) { ledgerRow(res, { ...g, verdict: 'FAIL' }, false, 'not promoted: --extra candidates need a registry change (draft/mmproj), promote by editing registry.toml + llama-srvd reload'); console.log('refusing to promote a candidate that used --extra'); process.exit(2); }
   if (cg.verdict !== 'PASS') { ledgerRow(res, { ...g, verdict: cg.verdict }, false, 'not promoted'); console.log(`refusing to promote: ${cg.verdict}`); process.exit(2); }
   const conf = loadConf(); const ctl = Number(conf.CONTROL_PORT);
@@ -380,27 +407,187 @@ async function cmdPromote(args) {
   console.log(`promoted: ${res.modelAlias} flags <- "${res.flags}"  reload -> ${w.state} (${w.coldStartSec}s, rss ${w.rssMB} MB)`);
   recordBaseline(res, file);
 }
+/** The daily canary must not interrupt real work: skip while any model has requests in flight or was
+ *  active in the last `quietMin` minutes. Pure, so the rule is testable. */
+export function canaryBusy(status, quietMin = 10) {
+  if (!status || !status.workers) return { busy: false };
+  const ws = Object.values(status.workers);
+  const inflight = ws.find((w) => (w.inFlight ?? 0) > 0);
+  if (inflight) return { busy: true, why: `${inflight.alias} has ${inflight.inFlight} request(s) in flight` };
+  const recent = ws.find((w) => w.state === 'ready' && typeof w.idleMin === 'number' && w.idleMin < quietMin);
+  if (recent) return { busy: true, why: `${recent.alias} served a request ${recent.idleMin.toFixed(1)} min ago (< ${quietMin})` };
+  return { busy: false };
+}
+/** > 5 % slower decode or > 50 % slower cache reuse than the baseline is a REGRESSION (both directions of noise are covered by the 3-rep median). */
+export function canaryVerdict(base, m) {
+  const dTg = base.medians.tg256 ? (m.tg256 - base.medians.tg256) / base.medians.tg256 : 0;
+  const dRe = base.medians.reuseMs ? (m.reuseMs - base.medians.reuseMs) / base.medians.reuseMs : 0;
+  return { dTg, dRe, verdict: dTg < -0.05 || dRe > 0.5 ? 'REGRESSION' : 'ok' };
+}
 async function cmdCanary(args) {
   const { opt } = parseOpts(args, {});
+  if (opt.schedule || opt.unschedule) return scheduleCanary(opt);
   const c = resolveCandidate({ ...opt, flags: undefined, extra: undefined, noDraft: undefined, noMmproj: undefined, ctx: undefined, np: undefined });   // exactly the production config
   const base = baselineFile(c.mm.alias, c.runtimeName);
   if (!fs.existsSync(base)) { console.log(`CANARY: no baseline for ${c.mm.alias}@${c.runtimeName} (${base}) — run: node bench.mjs baseline <name>`); return; }
   const b = JSON.parse(fs.readFileSync(base, 'utf8'));
+  const ctl = Number(c.conf.CONTROL_PORT);
+  if (!opt.force) {
+    const st = JSON.parse((await control(ctl, 'GET', '/status').catch(() => null))?.body || 'null');
+    const { busy, why } = canaryBusy(st);
+    if (busy) { console.log(`CANARY: skipped (${why}) — use --force to run anyway`); return; }
+  }
   const port = 2246;
   const prod = await holdProduction(c.conf);
-  const srv = await startBenchServer(c, port);
-  const m = await measureCanary(port, `canary-${c.mm.alias}`);
-  const rss = rssMB(srv.child.pid);
-  await srv.stop();
-  if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false });
-  const dTg = b.medians.tg256 ? (m.tg256 - b.medians.tg256) / b.medians.tg256 : 0;
-  const dRe = b.medians.reuseMs ? (m.reuseMs - b.medians.reuseMs) / b.medians.reuseMs : 0;
-  const verdict = dTg < -0.05 || dRe > 0.5 ? 'REGRESSION' : 'ok';
-  console.log(`canary ${c.mm.alias}@${c.runtimeName}: tg256 ${b.medians.tg256?.toFixed(1)} -> ${m.tg256?.toFixed(1)} (${(dTg * 100).toFixed(1)}%)  reuse ${b.medians.reuseMs?.toFixed(0)} -> ${m.reuseMs?.toFixed(0)} ms (${(dRe * 100).toFixed(1)}%)  rss ${b.medians.rssMB} -> ${rss} MB  flags "${c.flags.join(' ')}"  build ${srv.info.build}`);
+  let srv; let m; let rss; let build;
+  try {
+    srv = await startBenchServer(c, port);
+    m = await measureCanary(port, `canary-${c.mm.alias}`);
+    rss = rssMB(srv.child.pid); build = srv.info.build;
+  } finally {
+    await srv?.stop();
+    if (prod.held) await control(prod.ctl, 'POST', '/config', { HOLD: false });
+  }
+  const { dTg, dRe, verdict } = canaryVerdict(b, m);
+  console.log(`canary ${c.mm.alias}@${c.runtimeName}: tg256 ${b.medians.tg256?.toFixed(1)} -> ${m.tg256?.toFixed(1)} (${(dTg * 100).toFixed(1)}%)  reuse ${b.medians.reuseMs?.toFixed(0)} -> ${m.reuseMs?.toFixed(0)} ms (${(dRe * 100).toFixed(1)}%)  rss ${b.medians.rssMB} -> ${rss} MB  flags "${c.flags.join(' ')}"  build ${build}`);
   console.log(`CANARY: ${verdict}`);
+  const ts = new Date().toISOString();
   if (!fs.existsSync(CANARY)) fs.writeFileSync(CANARY, 'ts\tmodel\truntime\ttg256\ttg256_base\treuse_ms\treuse_ms_base\trss_mb\tbuild\tflags\tverdict\n');
-  fs.appendFileSync(CANARY, [new Date().toISOString(), c.mm.alias, c.runtimeName, m.tg256?.toFixed(1), b.medians.tg256?.toFixed(1), m.reuseMs?.toFixed(0), b.medians.reuseMs?.toFixed(0), rss, srv.info.build, c.flags.join(' '), verdict].join('\t') + '\n');
-  if (verdict === 'REGRESSION') process.exit(1);
+  fs.appendFileSync(CANARY, [ts, c.mm.alias, c.runtimeName, m.tg256?.toFixed(1), b.medians.tg256?.toFixed(1), m.reuseMs?.toFixed(0), b.medians.reuseMs?.toFixed(0), rss, build, c.flags.join(' '), verdict].join('\t') + '\n');
+  if (verdict === 'REGRESSION') {
+    ledgerRow({ ts, name: `canary-${c.mm.alias}`, modelAlias: c.mm.alias, runtime: c.runtimeName, medians: { tg256: m.tg256, reuseMs: m.reuseMs, rssMB: rss }, loadSec: null, np: c.mm.parallel, mmproj: !!c.mm.mmproj, flags: c.flags.join(' ') },
+      { goal: 'canary', verdict: 'REGRESSION' }, false, `tg256 ${(dTg * 100).toFixed(1)}% / reuse ${(dRe * 100).toFixed(1)}% vs ${path.basename(base)} (build ${build})`);
+    process.exit(1);
+  }
+}
+/** Install / remove the daily launchd job (local.llama-canary) that runs `bench.mjs canary`. */
+export function canaryPlist({ node, bench, hour, minute, logDir, ledgerDir }) {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>${CANARY_LABEL}</string>
+  <key>ProgramArguments</key><array><string>${esc(node)}</string><string>${esc(bench)}</string><string>canary</string></array>
+  <key>EnvironmentVariables</key><dict><key>LLAMA_LEDGER_DIR</key><string>${esc(ledgerDir)}</string><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>
+  <key>RunAtLoad</key><false/>
+  <key>StandardOutPath</key><string>${esc(logDir)}/canary.log</string>
+  <key>StandardErrorPath</key><string>${esc(logDir)}/canary.log</string>
+</dict></plist>
+`;
+}
+function scheduleCanary(opt) {
+  const uid = process.getuid();
+  const agents = path.join(os.homedir(), 'Library', 'LaunchAgents');
+  const plist = path.join(agents, `${CANARY_LABEL}.plist`);
+  const target = `gui/${uid}/${CANARY_LABEL}`;
+  execFileSync('launchctl', ['bootout', target], { stdio: 'ignore' });   // no-op when not loaded
+  if (opt.unschedule) { fs.rmSync(plist, { force: true }); console.log(`canary schedule removed (${target})`); return; }
+  const hour = Number(opt.hour ?? 4), minute = Number(opt.minute ?? 30);
+  if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) throw new Error('--hour 0..23 --minute 0..59');
+  const node = execFileSync('which', ['node'], { encoding: 'utf8' }).trim() || process.execPath;
+  const logDir = path.join(os.homedir(), 'Library', 'Logs', 'llama-srvd'); fs.mkdirSync(logDir, { recursive: true }); fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(plist, canaryPlist({ node, bench: fileURLToPath(import.meta.url), hour, minute, logDir, ledgerDir: LEDGER_DIR }));
+  execFileSync('launchctl', ['bootstrap', `gui/${uid}`, plist], { stdio: 'inherit' });
+  console.log(`canary scheduled daily at ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} (${target}); log ${logDir}/canary.log; it skips itself while the daemon is busy`);
+}
+// ---------- verify-baseline / compare ----------
+/** Compare a re-measurement of the baseline's own config against the baseline. Drift in EITHER direction
+ *  is reported: a baseline that is too slow flatters candidates, one that is too fast buries them. */
+export function verifyTolerance(base, run, tol = {}) {
+  const t = { speed: 0.08, reuse: 0.15, rss: 0.05, qualityTasks: 1, ...tol };
+  const reps = { base: base.reps ?? null, run: run.reps ?? null, ok: (run.reps ?? 0) >= MIN_REPS && (base.reps ?? 0) >= MIN_REPS };
+  const rows = SPEED.map((k) => { const a = base.medians[k], b = run.medians[k]; const d = a ? (b - a) / a : 0; return { metric: k, base: a, run: b, delta: d, ok: Math.abs(d) <= t.speed }; });
+  const ru = (() => { const a = base.medians.reuseMs, b = run.medians.reuseMs; const d = a ? (b - a) / a : 0; return { base: a, run: b, delta: d, ok: Math.abs(d) <= t.reuse }; })();
+  const q = { base: Math.round(base.quality.score * base.quality.n), run: Math.round(run.quality.score * run.quality.n), n: base.quality.n };
+  q.ok = q.base - q.run <= t.qualityTasks;
+  const ms = (() => { const a = base.medians.rssMB, b = run.medians.rssMB; const d = a ? (b - a) / a : 0; return { base: a, run: b, delta: d, ok: Math.abs(d) <= t.rss }; })();
+  const verdict = !reps.ok ? 'INVALID' : rows.every((r) => r.ok) && ru.ok && q.ok && ms.ok ? 'CONSISTENT' : 'DRIFT';
+  return { verdict, tol: t, rows, reuse: ru, quality: q, memory: ms, reps };
+}
+export function printVerify(base, run, v) {
+  console.log(`verify ${run.modelAlias}@${run.runtime}: "${run.name}" (${run.ts})  vs  baseline "${base.name}" (${base.ts})  flags "${run.flags}"  build ${run.serverBuild}${run.serverBuild !== base.serverBuild ? ` (baseline ${base.serverBuild})` : ''}`);
+  for (const r of v.rows) console.log(`  ${r.ok ? 'ok ' : 'DRIFT'} ${r.metric.padEnd(7)} ${r.base?.toFixed(1)} -> ${r.run?.toFixed(1)}  (${(r.delta * 100).toFixed(1)}%, tol ±${(v.tol.speed * 100).toFixed(0)}%)`);
+  console.log(`  ${v.reuse.ok ? 'ok ' : 'DRIFT'} reuse   ${v.reuse.base?.toFixed(0)} -> ${v.reuse.run?.toFixed(0)} ms (${(v.reuse.delta * 100).toFixed(1)}%, tol ±${(v.tol.reuse * 100).toFixed(0)}%)`);
+  console.log(`  ${v.quality.ok ? 'ok ' : 'DRIFT'} quality ${v.quality.base}/${v.quality.n} -> ${v.quality.run}/${v.quality.n}  (tol -${v.tol.qualityTasks})`);
+  console.log(`  ${v.memory.ok ? 'ok ' : 'DRIFT'} rss     ${v.memory.base} -> ${v.memory.run} MB (${(v.memory.delta * 100).toFixed(1)}%, tol ±${(v.tol.rss * 100).toFixed(0)}%)`);
+  console.log(`  reps ${v.reps.run ?? '?'} vs baseline ${v.reps.base ?? '?'}`);
+  console.log(`VERIFY: ${v.verdict}${v.verdict === 'DRIFT' ? ' (same machine? OrbStack/other sessions running? macOS/llama.cpp updated? — re-record with: node bench.mjs baseline <name>)' : ''}`);
+}
+/** `alias@runtime`, a baseline/run path, or a bare run name under ledger/runs (newest match). */
+export function resolveRef(ref) {
+  if (!ref) throw new Error('compare <a> <b>: both sides required');
+  if (fs.existsSync(ref)) return ref;
+  if (/^[\w.-]+@[\w.-]+$/.test(ref)) { const f = baselineFile(...ref.split('@')); if (fs.existsSync(f)) return f; throw new Error(`no baseline for ${ref} (${f})`); }
+  const cands = fs.existsSync(RUNS) ? fs.readdirSync(RUNS).filter((f) => f.endsWith(`-${ref}.json`)).sort() : [];
+  if (!cands.length) throw new Error(`no run named "${ref}" under ${RUNS} (and no such file)`);
+  return path.join(RUNS, cands.at(-1));
+}
+const LOWER_BETTER = new Set(['reuseMs', 'rssMB', 'load_s']);
+/** Side-by-side rows of two results (any models): [label, a, b, delta%, better]. Pure. */
+export function compareResults(a, b) {
+  const pct = (x, y) => (typeof x === 'number' && typeof y === 'number' && x ? (y - x) / x : null);
+  const rows = [
+    { label: 'model', a: `${a.modelAlias}@${a.runtime}`, b: `${b.modelAlias}@${b.runtime}` },
+    { label: 'build', a: a.serverBuild ?? a.serverVersion ?? '?', b: b.serverBuild ?? b.serverVersion ?? '?' },
+    { label: 'flags', a: a.flags, b: b.flags },
+    { label: 'draft/mmproj', a: `${a.draft?.type ?? '-'} / ${a.mmproj ? 'yes' : 'no'}`, b: `${b.draft?.type ?? '-'} / ${b.mmproj ? 'yes' : 'no'}` },
+  ];
+  for (const k of [...SPEED, 'reuseMs']) rows.push({ label: k, a: a.medians[k], b: b.medians[k], delta: pct(a.medians[k], b.medians[k]), lower: LOWER_BETTER.has(k) });
+  rows.push({ label: 'rss_mb', a: a.medians.rssMB, b: b.medians.rssMB, delta: pct(a.medians.rssMB, b.medians.rssMB), lower: true });
+  rows.push({ label: 'load_s', a: a.loadSec, b: b.loadSec, delta: pct(a.loadSec, b.loadSec), lower: true });
+  rows.push({ label: 'quality', a: `${Math.round(a.quality.score * a.quality.n)}/${a.quality.n}`, b: `${Math.round(b.quality.score * b.quality.n)}/${b.quality.n}` });
+  rows.push({ label: 'repetition_dup', a: a.repetition.dup, b: b.repetition.dup, lower: true });
+  rows.push({ label: 'reps', a: a.reps, b: b.reps });
+  for (const r of rows) {
+    if (r.delta == null) continue;
+    const better = r.lower ? r.delta < 0 : r.delta > 0; const worse = r.lower ? r.delta > 0 : r.delta < 0;
+    if (Math.abs(r.delta) < 0.02) r.verdict = '≈'; else if (better) r.verdict = 'B+'; else if (worse) r.verdict = 'B−'; else r.verdict = '';
+  }
+  return rows;
+}
+const fmt = (x) => (typeof x === 'number' ? (Number.isInteger(x) ? String(x) : x.toFixed(1)) : String(x ?? ''));
+/** Runs recorded before the registry existed carry only the model file name: recover alias/runtime from
+ *  the registry (by file name) so gate/compare/defaultBaseline still address the right baseline. */
+export function normalizeResult(res, reg = null) {
+  if (!res.modelAlias || !res.runtime) {
+    try { reg ??= loadRegistry(registryPath(), { conf: loadConf() }); } catch { reg = { models: [] }; }
+    const m = reg.models.find((x) => path.basename(x.path) === res.model || x.alias === res.modelAlias);
+    res.modelAlias ??= m?.alias ?? 'qwen4-gguf'; res.runtime ??= m?.runtime ?? 'brew';
+  }
+  return res;
+}
+function cmdCompare(args) {
+  const { opt, pos } = parseOpts(args, {});
+  const A = normalizeResult(JSON.parse(fs.readFileSync(resolveRef(pos[0]), 'utf8')));
+  const B = normalizeResult(JSON.parse(fs.readFileSync(resolveRef(pos[1]), 'utf8')));
+  const rows = compareResults(A, B);
+  console.log(`compare  A = "${A.name}" (${A.modelAlias}@${A.runtime}, ${A.ts})   B = "${B.name}" (${B.modelAlias}@${B.runtime}, ${B.ts})   delta = B vs A;  B+ = B better, B− = B worse`);
+  const head = ['metric', 'A', 'B', 'delta', ''];
+  const out = rows.map((r) => [r.label, fmt(r.a), fmt(r.b), r.delta == null ? '' : `${r.delta >= 0 ? '+' : ''}${(r.delta * 100).toFixed(1)}%`, r.verdict ?? '']);
+  if (opt.md) { console.log(`| ${head.join(' | ')} |`); console.log(`|${head.map(() => '---').join('|')}|`); for (const r of out) console.log(`| ${r.join(' | ')} |`); }
+  else for (const r of [head, ...out]) console.log(r.join('\t'));
+  if (opt.json) console.log(JSON.stringify(rows));
+}
+async function cmdVerifyBaseline(args) {
+  const { opt, pos } = parseOpts(args, {});
+  const ref = pos[0] || `${opt.model ?? loadRegistry(registryPath(), { conf: loadConf() }).default}@${opt.runtime ?? 'brew'}`;
+  if (!/^[\w.-]+@[\w.-]+$/.test(ref)) throw new Error(`verify-baseline [<alias>@<runtime>] (got "${ref}")`);
+  const [alias, runtime] = ref.split('@');
+  const baseFile = baselineFile(alias, runtime);
+  if (!fs.existsSync(baseFile)) throw new Error(`no baseline for ${ref} (${baseFile}) — run: node bench.mjs baseline <name> --model ${alias} --runtime ${runtime}`);
+  const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
+  // the baseline's exact configuration, whatever the registry says today
+  const c = resolveCandidate({ model: alias, runtime, flags: base.flags, ctx: base.ctx, np: base.np, noDraft: !base.draft, noMmproj: !base.mmproj, extra: base.extra || '' });
+  const { file, result } = await measureCandidate(c, { name: `verify-${alias}`, reps: base.reps ?? MIN_REPS });
+  const v = verifyTolerance(base, result, opt.tol !== undefined ? { speed: +opt.tol, reuse: +opt.tol } : {});
+  printVerify(base, result, v);
+  fs.mkdirSync(VERIFY_DIR, { recursive: true });
+  const vf = path.join(VERIFY_DIR, `${result.ts.replace(/[:.]/g, '-')}-${alias}@${runtime}.json`);
+  fs.writeFileSync(vf, JSON.stringify({ ...result, verify: v, baseline: baseFile }, null, 2));
+  console.log(`verify report -> ${vf}`);
+  if (opt.update && v.verdict !== 'INVALID') { recordBaseline(result, file); console.log('baseline updated to this run (--update)'); }
+  if (v.verdict !== 'CONSISTENT') process.exit(1);
 }
 function cmdLedger(args) {
   if (!fs.existsSync(LEDGER)) return console.log('(ledger empty)');
@@ -414,10 +601,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     if (cmd === 'run') await cmdRun(rest);
     else if (cmd === 'baseline') await cmdRun(rest, { asBaseline: true });
+    else if (cmd === 'verify-baseline') await cmdVerifyBaseline(rest);
+    else if (cmd === 'compare') cmdCompare(rest);
     else if (cmd === 'gate') await cmdGate(rest);
     else if (cmd === 'promote') await cmdPromote(rest);
     else if (cmd === 'canary') await cmdCanary(rest);
     else if (cmd === 'ledger') cmdLedger(rest);
-    else { console.error('usage: bench.mjs run|baseline|gate|promote|canary|ledger'); process.exit(2); }
+    else { console.error('usage: bench.mjs run|baseline|verify-baseline|compare|gate|promote|canary|ledger'); process.exit(2); }
   } catch (e) { console.error(e.stack || e); process.exit(1); }
 }

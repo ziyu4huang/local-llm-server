@@ -1,0 +1,94 @@
+// baseline.test.mjs — the self-develop-loop baseline tools as pure functions: verify tolerance,
+// side-by-side compare, the canary's busy rule and verdict, the launchd plist, legacy-run
+// normalisation and reference resolution (no server involved; the ledger dir is a temp dir).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const LEDGER = fs.mkdtempSync(path.join(os.tmpdir(), 'lls-baseline-'));
+process.env.LLAMA_LEDGER_DIR = LEDGER;
+const B = await import('../bench/bench.mjs');
+const { verifyTolerance, compareResults, canaryBusy, canaryVerdict, canaryPlist, normalizeResult, resolveRef, MIN_REPS } = B;
+
+const MED = { tg256: 82, tg32k: 72, pp8k: 1320, pp32k: 1341, reuseMs: 450, par2: 108, rssMB: 50000 };
+const res = (over = {}) => ({ name: 'r', ts: '2026-12-27T00:00:00.000Z', modelAlias: 'qwen4-gguf', runtime: 'brew', serverBuild: 'b13368', serverVersion: 1, flags: '--jinja -fa on', draft: null, mmproj: true, reps: 3, loadSec: 3.2, medians: { ...MED }, quality: { score: 28 / 30, n: 30 }, repetition: { dup: 0, lines: 50 }, ...over });
+const withMed = (patch) => ({ ...MED, ...patch });
+
+test('verify: the baseline re-measured within tolerance is CONSISTENT; drift in either direction is DRIFT', () => {
+  assert.equal(verifyTolerance(res(), res({ name: 'again', medians: withMed({ tg256: 85, reuseMs: 470, rssMB: 51000 }) })).verdict, 'CONSISTENT');
+  assert.equal(verifyTolerance(res(), res({ medians: withMed({ tg256: 75 }) })).verdict, 'DRIFT');        // -8.5% slower
+  assert.equal(verifyTolerance(res(), res({ medians: withMed({ tg256: 90 }) })).verdict, 'DRIFT');     // +9.8% faster: the baseline is stale too
+  assert.equal(verifyTolerance(res(), res({ medians: withMed({ reuseMs: 560 }) })).verdict, 'DRIFT');  // +24%
+  assert.equal(verifyTolerance(res(), res({ quality: { score: 26 / 30, n: 30 } })).verdict, 'DRIFT'); // -2 tasks (tol 1)
+  assert.equal(verifyTolerance(res(), res({ quality: { score: 27 / 30, n: 30 } })).verdict, 'CONSISTENT');
+  assert.equal(verifyTolerance(res(), res({ reps: 2 })).verdict, 'INVALID');
+  assert.equal(verifyTolerance(res(), res({ medians: withMed({ tg256: 75 }) }), { speed: 0.12 }).verdict, 'CONSISTENT', 'tolerance is a parameter');
+});
+
+test('compare: B vs A deltas with direction (lower is better for reuse/rss/load) and a 2% dead band', () => {
+  const rows = compareResults(res({ name: 'A' }), res({ name: 'B', modelAlias: 'glimmer-15-30b', medians: withMed({ tg256: 90, reuseMs: 500, rssMB: 40000 }), loadSec: 20 }));
+  const r = Object.fromEntries(rows.map((x) => [x.label, x]));
+  assert.equal(r.model.a, 'qwen4-gguf@brew'); assert.equal(r.model.b, 'glimmer-15-30b@brew');
+  assert.equal(r.tg256.verdict, 'B+'); assert.equal(r.tg256.delta.toFixed(3), '0.098');
+  assert.equal(r.reuseMs.verdict, 'B−', 'slower cache reuse is worse'); assert.equal(r.rss_mb.verdict, 'B+', 'less memory is better');
+  assert.equal(r.load_s.verdict, 'B−');
+  assert.equal(rows.find((x) => x.label === 'pp8k').verdict, '≈');
+  assert.equal(r.quality.a, '28/30');
+});
+
+test('canary: skips while a model has requests in flight or served one in the last 10 minutes', () => {
+  assert.deepEqual(canaryBusy(null), { busy: false }, 'daemon unreachable is not "busy" (holdProduction handles it)');
+  const w = (alias, state, inFlight, idleMin) => ({ [alias]: { alias, state, inFlight, idleMin } });
+  assert.equal(canaryBusy({ workers: w('q', 'ready', 1, 30) }).busy, true);
+  assert.equal(canaryBusy({ workers: w('q', 'ready', 0, 3.5) }).busy, true);
+  assert.match(canaryBusy({ workers: w('q', 'ready', 0, 3.5) }).why, /3\.5 min ago/);
+  assert.equal(canaryBusy({ workers: w('q', 'ready', 0, 45) }).busy, false);
+  assert.equal(canaryBusy({ workers: w('q', 'unloaded', 0, 0) }).busy, false, 'an idle-released model is not activity');
+  assert.equal(canaryBusy({ workers: w('q', 'ready', 0, 3.5) }, 2).busy, false, 'the quiet window is a parameter');
+});
+
+test('canary: > 5% slower decode or > 50% slower reuse is a REGRESSION', () => {
+  const base = res();
+  assert.equal(canaryVerdict(base, { tg256: 80, reuseMs: 500 }).verdict, 'ok');
+  assert.equal(canaryVerdict(base, { tg256: 77.5, reuseMs: 450 }).verdict, 'REGRESSION');   // -5.5%
+  assert.equal(canaryVerdict(base, { tg256: 82, reuseMs: 700 }).verdict, 'REGRESSION');    // +55%
+  assert.equal(canaryVerdict(base, { tg256: 90, reuseMs: 300 }).verdict, 'ok');
+});
+
+test('canary plist: label, calendar time, paths, escaping, no RunAtLoad', () => {
+  const xml = canaryPlist({ node: '/opt/homebrew/bin/node', bench: '/Users/x/local-llm-server/bench/bench.mjs', hour: 4, minute: 30, logDir: '/Users/x/Library/Logs/llama-srvd', ledgerDir: '/Users/x/local-llm-server/ledger' });
+  assert.match(xml, /<string>local\.llama-canary<\/string>/);
+  assert.match(xml, /<key>Hour<\/key><integer>4<\/integer><key>Minute<\/key><integer>30<\/integer>/);
+  assert.match(xml, /<string>canary<\/string>/);
+  assert.match(xml, /<key>RunAtLoad<\/key><false\/>/);
+  assert.match(xml, /LLAMA_LEDGER_DIR/);
+  const esc = canaryPlist({ node: '/a&b<c>', bench: 'x', hour: 0, minute: 0, logDir: '/l', ledgerDir: '/d' });
+  assert.match(esc, /\/a&amp;b&lt;c&gt;/);
+});
+
+test('normalizeResult: pre-registry runs recover alias/runtime from the registry by model file name', () => {
+  const reg = { models: [{ alias: 'qwen4-gguf', runtime: 'brew', path: '~/Models/x/Qwen4-35B-A3B-Q4_K_M.gguf' }] };
+  const r = normalizeResult({ name: 'old', model: 'Qwen4-35B-A3B-Q4_K_M.gguf', reps: 3 }, reg);
+  assert.equal(r.modelAlias, 'qwen4-gguf'); assert.equal(r.runtime, 'brew');
+  const unk = normalizeResult({ name: 'old', model: 'mystery.gguf' }, { models: [] });
+  assert.equal(unk.modelAlias, 'qwen4-gguf', 'the historical default, as defaultBaseline always assumed');
+  const keep = normalizeResult({ modelAlias: 'glimmer-15-30b', runtime: 'pinned', model: 'x.gguf' }, reg);
+  assert.equal(keep.modelAlias, 'glimmer-15-30b'); assert.equal(keep.runtime, 'pinned', 'explicit values are kept');
+});
+
+test('resolveRef: files, alias@runtime baselines, bare run names (newest wins)', () => {
+  fs.mkdirSync(path.join(LEDGER, 'runs'), { recursive: true }); fs.mkdirSync(path.join(LEDGER, 'baseline'), { recursive: true });
+  fs.writeFileSync(path.join(LEDGER, 'runs', '2026-01-01T00-00-00-000Z-cand.json'), '{}');
+  fs.writeFileSync(path.join(LEDGER, 'runs', '2026-01-02T00-00-00-000Z-cand.json'), '{}');
+  fs.writeFileSync(path.join(LEDGER, 'baseline', 'qwen4-gguf@brew.json'), '{}');
+  assert.equal(resolveRef('cand'), path.join(LEDGER, 'runs', '2026-01-02T00-00-00-000Z-cand.json'));
+  assert.equal(resolveRef('qwen4-gguf@brew'), path.join(LEDGER, 'baseline', 'qwen4-gguf@brew.json'));
+  const abs = path.join(LEDGER, 'runs', '2026-01-01T00-00-00-000Z-cand.json');
+  assert.equal(resolveRef(abs), abs);
+  assert.throws(() => resolveRef('nope@nowhere'), /no baseline/);
+  assert.throws(() => resolveRef('never-ran'), /no run named/);
+  assert.throws(() => resolveRef(undefined), /both sides/);
+  fs.rmSync(LEDGER, { recursive: true, force: true });
+});

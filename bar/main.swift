@@ -28,7 +28,15 @@ struct Status: Codable {
     var loadError: String?
     var unloadCount: Int?
     var conf: Conf?
-    struct Conf: Codable { var alias: String; var serverLog: String; var extraFlags: String; var ctx: String }
+    var canary: Canary?
+    // Optional on purpose: the daemon adds keys over time and a missing key must never fail the whole decode (it did: "❌" forever).
+    struct Conf: Codable { var alias: String?; var serverLog: String?; var extraFlags: String?; var ctx: String? }
+    struct Canary: Codable { var verdict: String; var tg256: Double?; var tg256Base: Double?; var ageH: Double?; var model: String? }
+}
+
+let canaryRegression: (Status?) -> Status.Canary? = { s in
+    guard let c = s?.canary, c.verdict == "REGRESSION", (c.ageH ?? 999) < 48 else { return nil }   // a verdict older than two days is history, not an alarm
+    return c
 }
 
 final class BarController: NSObject, NSMenuDelegate {
@@ -91,6 +99,7 @@ final class BarController: NSObject, NSMenuDelegate {
             case "stopping": title = " ⏳ stopping"
             default: title = s.hold ? " ⏸ \(s.conf?.alias ?? "")" : " 💤 \(s.conf?.alias ?? "")"
             }
+            if canaryRegression(s) != nil { title += " ⚠️" }
         }
         b.title = title
         b.toolTip = "llama-server backend (llama-srvd)"
@@ -128,6 +137,10 @@ final class BarController: NSObject, NSMenuDelegate {
             if s.state == "ready" { idle += " · idle \(String(format: "%.0f", s.idleMin)) min" }
             if let m = s.memFreePct { idle += " · mem free \(m)%" }
             line3.title = idle + (s.loadError.map { " · ⚠️ \($0)" } ?? "")
+            if let c = canaryRegression(s) {
+                let pct = (c.tg256 != nil && c.tg256Base != nil && c.tg256Base! > 0) ? String(format: "tg256 %.0f → %.0f (%+.0f%%)", c.tg256Base!, c.tg256!, (c.tg256! - c.tg256Base!) / c.tg256Base! * 100) : "vs baseline"
+                line3.title += " · ⚠️ canary REGRESSION \(pct)\(c.ageH.map { String(format: ", %.0fh ago", $0) } ?? "")"
+            }
         }
         for l in [line1, line2, line3] { l.isEnabled = false; menu.addItem(l) }
         menu.addItem(.separator())

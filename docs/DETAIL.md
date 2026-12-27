@@ -93,7 +93,10 @@ streams) · **T3 quality** (30 exact-answer tasks, a 50-item repetition probe) �
 
 Fairness: production daemon held (everything unloaded) for the run; deterministic seeded prompts;
 temperature 0, thinking off; warm-up (128 tokens + 2K prefill — the first rep after load is ~25 %
-slow); medians of `--reps`; two independent runs with `--confirm` for promotion.
+slow); medians of **≥ 3 reps on both sides** (`MIN_REPS`; fewer is `INVALID` — not a verdict,
+never ledgered); two independent runs with `--confirm` for promotion; the whole run happens behind
+`bench/when-quiet.sh` (no `docker run`, OrbStack < 60 % CPU, load < 4, no download, three checks a
+minute apart) because a busy desktop moves tok/s by more than the guards allow.
 
 Verdict (`gate()`, pure, unit-tested): PASS = goal ≥ +5 % **and** all guards (other speed metrics
 ≥ −2 %, reuse ≤ +10 %, quality ≥ baseline − tol, repetition dup ≤ baseline + 1); FAIL = a guard
@@ -101,9 +104,21 @@ violated; NEUTRAL = nothing violated, goal not reached. `promote` refuses anythi
 refuses candidates that used `--extra` (those change structure — drafter/mmproj — and belong in
 the registry after the same evidence).
 
+The baseline is measured too: `verify-baseline` re-runs the baseline's exact config (flags, ctx,
+np, draft, mmproj, reps — whatever the registry says today) and reports `CONSISTENT` or `DRIFT`
+when any metric leaves ±8 % (reuse ±15 %, RSS ±5 %, quality −1 task) *in either direction* — a
+baseline that is too slow flatters candidates, one that is too fast buries them; `--update`
+re-records. `compare a b` puts any two results side by side (B+ / B− per metric, 2 % dead band):
+for cross-model questions (qwen4 vs glimmer) it is a table, not a verdict.
+
+Canary: `canary --schedule` installs the launchd job `local.llama-canary` (04:30); the canary
+skips itself while any model has requests in flight or served one in the last 10 minutes, and a
+`REGRESSION` becomes a row in `runs.tsv` plus `status.canary` (the daemon reads the tail of
+`canary.tsv`), which the menu bar shows as ⚠️ for 48 h.
+
 Ledger: `ledger/runs.tsv` (one row per candidate incl. NEUTRAL/FAIL so noise cannot bury or
 promote an idea twice), `ledger/runs/*.json` (raw), `ledger/baseline/<alias>@<runtime>.json`,
-`ledger/canary.tsv`.
+`ledger/verify/*.json`, `ledger/canary.tsv`.
 
 ### Results so far (M5 Max 128 GB, Qwen4-35B-A3B Q4_K_M, llama.cpp 1.2.0 b13368)
 
